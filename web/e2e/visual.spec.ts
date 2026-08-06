@@ -65,6 +65,7 @@ test("visual and accessibility matrix for primary research views", async ({ page
   await page.getByRole("button", { name: "Switch workspace" }).click()
   await page.getByLabel("Workspace path").fill(`${root}/visual-workspace`)
   await page.getByRole("button", { name: "Open workspace" }).click()
+  await expect(page.getByRole("heading", { name: "Workbench" })).toBeVisible()
   await page.goto("/projects/project-evidence-loop?tab=claims")
   await expect(page.getByRole("heading", { name: "Claims", exact: true })).toBeVisible()
   await captureMatrix(page, testInfo, "claim-evidence-workbench")
