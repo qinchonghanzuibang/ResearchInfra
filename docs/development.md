@@ -76,13 +76,25 @@ python -m pytest
 npm --prefix web run lint
 npm --prefix web run test -- --run
 npm --prefix web run build
+PLAYWRIGHT_BROWSERS_PATH=.playwright npm --prefix web run playwright:install
+npm --prefix web run test:e2e
+npm --prefix web run test:e2e:visual
 python -m build
 ```
 
 The backend tests cover API behavior, path containment, atomic writes,
 optimistic conflicts, redaction, index refresh, and packaged SPA routing. The
-Vitest suite uses mocked API responses for the shell, dashboard, inbox, project,
-claim/evidence, graph, draft-conflict, and settings flows.
+Vitest suite uses mocked API responses for the shell, launcher, onboarding,
+Import Hub, dashboard, inbox, Library, project, claim/evidence, graph,
+draft-conflict, and settings flows.
+
+Playwright starts the real packaged-style FastAPI/Vite build and runs Chromium
+against temporary workspaces. `test:e2e` covers launcher, PDF extraction,
+bibliography correction, hash duplicates, evidence saving, and security/error
+cases. `test:e2e:visual` captures launcher, onboarding, Import, Library, claims,
+graph, and Settings at 1440×900, 1280×800, and 1024×768 in both appearances and
+runs focused axe checks. Local reports and test results are ignored; CI uploads
+screenshots, traces, and videos when a run fails.
 
 ## Wheel verification without a virtual environment
 
@@ -95,6 +107,11 @@ PYTHONPATH="$WHEEL_TARGET" python -m researchinfra ui --help
 PYTHONPATH="$WHEEL_TARGET" python -c \
   "from pathlib import Path; import researchinfra.web; print(list((Path(researchinfra.web.__file__).parent / 'static').iterdir()))"
 ```
+
+Launcher and direct-workspace package smoke tests should use separate temporary
+preference and workspace directories. The wheel contains the built SPA plus all
+backend import services; Node and Playwright are development/CI dependencies,
+not runtime requirements.
 
 Remove the temporary target when finished. This does not install anything into
 Conda `base` and does not create a local virtual environment.
@@ -110,6 +127,20 @@ provide an explicit rebuild when diagnosing external changes.
 GUI mutation metadata is appended to ignored
 `.researchinfra/audit.jsonl`. Records contain paths and hashes, never document
 contents or secret values.
+
+Imported attachments are canonical under `sources/files/`, batch state is
+canonical under `imports/batches/`, and bibliography inputs are preserved.
+Only `.researchinfra/import-staging/`, Playwright output, and derived caches are
+ignored. The current importer does not read Zotero SQLite databases, extract
+archives, bypass paywalls, or authenticate to private literature services.
+
+As of 2026-08-06, `npm audit` reports GHSA-qwww-vcr4-c8h2 through
+`react-router-dom`/`react-router` as two high-severity package entries. The
+advisory concerns React Router's server-component action mode; this Workbench is
+a client-side Vite SPA and does not enable RSC actions. npm currently offers
+only a forced downgrade to `react-router-dom@7.11.0`, so the project retains its
+tested router version and tracks the upstream fix instead of taking that
+breaking automated change.
 
 ## Troubleshooting
 

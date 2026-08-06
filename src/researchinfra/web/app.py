@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, FastAPI, Query, Request
+from fastapi import APIRouter, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from watchfiles import awatch
 
 from researchinfra.application.evidence import EvidenceStoreError
+from researchinfra.application.preferences import ApplicationPreferences
 from researchinfra.application.services import ResearchWorkbench
 from researchinfra.application.storage import (
     EditConflictError,
@@ -27,6 +28,13 @@ from researchinfra.application.storage import (
 )
 from researchinfra.discovery import InboxItemNotFoundError, SourceEnricher
 from researchinfra.documents import DocumentExtractor, DocumentNotFoundError
+from researchinfra.imports import (
+    ImportBatchNotFoundError,
+    ImportLimitError,
+    ImportParseError,
+    ImportRemoteError,
+    ImportServiceError,
+)
 from researchinfra.models.adapters import redact_sensitive_text
 from researchinfra.results import ResultRegistry
 from researchinfra.sources import SourceNotFoundError
@@ -35,6 +43,7 @@ from researchinfra.web.api_models import (
     AgentRunRequest,
     AgentTaskCreateRequest,
     ApiErrorResponse,
+    BibliographyImportRequest,
     ClaimCreateRequest,
     ClaimUpdateRequest,
     CollectionResponse,
@@ -44,45 +53,70 @@ from researchinfra.web.api_models import (
     EvidenceCreateRequest,
     EvidenceGraphResponse,
     HealthResponse,
+    ImportCandidateUpdateRequest,
     ObjectResponse,
+    OnboardingUpdateRequest,
     PaperInitRequest,
     PaperPackageRequest,
     ProjectCreateRequest,
     ProjectResponse,
     ProjectUpdateRequest,
+    RemoteIdentifiersRequest,
     RunCreateRequest,
     SearchResponse,
     SourceCreateRequest,
+    UrlImportRequest,
+    WorkspaceCreateRequest,
+    WorkspaceOpenRequest,
     WorkspaceResponse,
 )
+from researchinfra.web.session import (
+    LauncherDisabledError,
+    NoWorkspaceSelectedError,
+    WorkbenchSession,
+)
 from researchinfra.workflows import AgentTaskService, WorkflowError
+from researchinfra.workspace import WorkspaceError
 from researchinfra.workspace_files import WorkspaceDataError
 
 
-def create_app(workspace: str | Path) -> FastAPI:
-    """Create a workspace-bound app after validating its canonical marker."""
+def create_app(
+    workspace: str | Path | None = None,
+    *,
+    launcher_enabled: bool = True,
+    preferences_dir: str | Path | None = None,
+) -> FastAPI:
+    """Create a direct-workspace or local launcher Workbench application."""
 
-    workbench = ResearchWorkbench(workspace)
+    session = WorkbenchSession(
+        workspace,
+        launcher_enabled=launcher_enabled,
+        preferences=ApplicationPreferences(preferences_dir),
+    )
     stop_event = asyncio.Event()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        workbench.index.ensure_fresh()
-        watcher = asyncio.create_task(_watch_workspace(workbench, stop_event))
-        workbench.watcher_running = True
+        watcher = None
+        if session.current is not None:
+            session.current.index.ensure_fresh()
+            watcher = asyncio.create_task(_watch_workspace(session.current, stop_event))
+            session.current.watcher_running = True
         try:
             yield
         finally:
             stop_event.set()
-            workbench.watcher_running = False
-            await watcher
+            if session.current is not None:
+                session.current.watcher_running = False
+            if watcher is not None:
+                await watcher
 
     app = FastAPI(
         title="ResearchInfra Workbench API",
         version="1",
         lifespan=lifespan,
     )
-    app.state.workbench = workbench
+    app.state.session = session
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -90,8 +124,8 @@ def create_app(workspace: str | Path) -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "DELETE", "PUT"],
         allow_headers=["Content-Type", "If-Match"],
     )
-    _install_error_handlers(app, workbench)
-    app.include_router(_api_router(workbench), prefix="/api/v1")
+    _install_error_handlers(app, session)
+    app.include_router(_api_router(session), prefix="/api/v1")
 
     static_dir = Path(__file__).with_name("static")
     if (static_dir / "index.html").exists():
@@ -114,8 +148,155 @@ def create_app(workspace: str | Path) -> FastAPI:
     return app
 
 
-def _api_router(workbench: ResearchWorkbench) -> APIRouter:
+def _api_router(workbench: WorkbenchSession) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/launcher/status", response_model=ObjectResponse)
+    def launcher_status() -> dict[str, Any]:
+        return {"item": workbench.status()}
+
+    @router.post("/launcher/workspaces", response_model=ObjectResponse, status_code=201)
+    def create_workspace(payload: WorkspaceCreateRequest) -> dict[str, Any]:
+        item = workbench.create(payload.path, name=payload.name)
+        marker = workbench.workbench.workspace / ".researchinfra" / "workspace.yaml"
+        workbench.audit_path_mutation(
+            path=marker,
+            object_type="workspace",
+            object_id=workbench.workbench.workspace.name,
+            operation="launcher_create",
+            old_hash=None,
+        )
+        return {"item": item}
+
+    @router.post("/launcher/open", response_model=ObjectResponse)
+    def open_workspace(payload: WorkspaceOpenRequest) -> dict[str, Any]:
+        return {"item": workbench.open(payload.path)}
+
+    @router.post("/launcher/switch", response_model=ObjectResponse)
+    def switch_workspace() -> dict[str, Any]:
+        return {"item": workbench.switch()}
+
+    @router.delete("/launcher/recent", response_model=ObjectResponse)
+    def remove_recent_workspace(path: str = Query(min_length=1)) -> dict[str, Any]:
+        return {"item": workbench.remove_recent(path)}
+
+    @router.get("/onboarding", response_model=ObjectResponse)
+    def onboarding() -> dict[str, Any]:
+        selected = workbench.workbench
+        steps = selected.onboarding_steps()
+        completed = workbench.preferences.onboarding_completed(selected.workspace)
+        return {
+            "item": {
+                "completed": completed,
+                "show": not completed and not all(step["complete"] for step in steps),
+                "empty": not any(step["complete"] for step in steps),
+                "steps": steps,
+            }
+        }
+
+    @router.post("/onboarding", response_model=ObjectResponse)
+    def update_onboarding(payload: OnboardingUpdateRequest) -> dict[str, Any]:
+        selected = workbench.workbench
+        workbench.preferences.set_onboarding_completed(selected.workspace, payload.completed)
+        return onboarding()
+
+    @router.get("/imports/capabilities", response_model=ObjectResponse)
+    def import_capabilities() -> dict[str, Any]:
+        return {"item": workbench.imports.capabilities()}
+
+    @router.post("/imports/upload", response_model=ObjectResponse, status_code=201)
+    def upload_imports(
+        files: list[UploadFile] = File(...),
+        relative_paths: list[str] | None = Form(default=None),
+    ) -> dict[str, Any]:
+        paths = relative_paths or []
+        uploads = [
+            (
+                item.filename or "untitled-import",
+                paths[index] if index < len(paths) else item.filename or "untitled-import",
+                item.file,
+            )
+            for index, item in enumerate(files)
+        ]
+        batch = workbench.imports.analyze_uploads(uploads)
+        _audit_import_batch(workbench, batch, "analyze_upload")
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post("/imports/bibliography", response_model=ObjectResponse, status_code=201)
+    def import_bibliography(payload: BibliographyImportRequest) -> dict[str, Any]:
+        batch = workbench.imports.analyze_bibliography(payload.content, filename=payload.filename)
+        _audit_import_batch(workbench, batch, "analyze_bibliography")
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post("/imports/arxiv", response_model=ObjectResponse, status_code=201)
+    def import_arxiv(payload: RemoteIdentifiersRequest) -> dict[str, Any]:
+        batch = workbench.imports.analyze_arxiv(payload.values, download_pdf=payload.download_pdf)
+        _audit_import_batch(workbench, batch, "analyze_arxiv")
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post("/imports/doi", response_model=ObjectResponse, status_code=201)
+    def import_doi(payload: RemoteIdentifiersRequest) -> dict[str, Any]:
+        batch = workbench.imports.analyze_dois(payload.values, download_pdf=payload.download_pdf)
+        _audit_import_batch(workbench, batch, "analyze_doi")
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post("/imports/url", response_model=ObjectResponse, status_code=201)
+    def import_url(payload: UrlImportRequest) -> dict[str, Any]:
+        batch = workbench.imports.analyze_url(payload.url, download=payload.download)
+        _audit_import_batch(workbench, batch, "analyze_url")
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.get("/imports/batches", response_model=CollectionResponse)
+    def import_batches() -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.imports.batches.list()]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/imports/batches/{batch_id}", response_model=ObjectResponse)
+    def import_batch(batch_id: str) -> dict[str, Any]:
+        return {"item": workbench.imports.batches.get(batch_id).model_dump(mode="json")}
+
+    @router.patch(
+        "/imports/batches/{batch_id}/candidates/{candidate_id}",
+        response_model=ObjectResponse,
+    )
+    def update_import_candidate(
+        batch_id: str,
+        candidate_id: str,
+        payload: ImportCandidateUpdateRequest,
+    ) -> dict[str, Any]:
+        path = workbench.workspace / "imports" / "batches" / f"{batch_id}.yaml"
+        old_hash = workbench.path_hash(path)
+        batch = workbench.imports.update_candidate(batch_id, candidate_id, payload.changes())
+        _audit_import_batch(workbench, batch, "update_preview", old_hash=old_hash)
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post(
+        "/imports/batches/{batch_id}/commit", response_model=ObjectResponse, status_code=202
+    )
+    def commit_import_batch(batch_id: str) -> dict[str, Any]:
+        path = workbench.workspace / "imports" / "batches" / f"{batch_id}.yaml"
+        old_hash = workbench.path_hash(path)
+        batch = workbench.imports.commit(batch_id)
+        _audit_import_batch(workbench, batch, "commit", old_hash=old_hash)
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post(
+        "/imports/batches/{batch_id}/retry", response_model=ObjectResponse, status_code=202
+    )
+    def retry_import_batch(batch_id: str, candidate_id: str | None = None) -> dict[str, Any]:
+        path = workbench.workspace / "imports" / "batches" / f"{batch_id}.yaml"
+        old_hash = workbench.path_hash(path)
+        batch = workbench.imports.retry(batch_id, candidate_id=candidate_id)
+        _audit_import_batch(workbench, batch, "retry", old_hash=old_hash)
+        return {"item": batch.model_dump(mode="json")}
+
+    @router.post("/imports/batches/{batch_id}/cancel", response_model=ObjectResponse)
+    def cancel_import_batch(batch_id: str, candidate_id: str | None = None) -> dict[str, Any]:
+        path = workbench.workspace / "imports" / "batches" / f"{batch_id}.yaml"
+        old_hash = workbench.path_hash(path)
+        batch = workbench.imports.cancel(batch_id, candidate_id=candidate_id)
+        _audit_import_batch(workbench, batch, "cancel", old_hash=old_hash)
+        return {"item": batch.model_dump(mode="json")}
 
     @router.get("/health", response_model=HealthResponse)
     def health() -> dict[str, Any]:
@@ -670,6 +851,23 @@ def _api_router(workbench: ResearchWorkbench) -> APIRouter:
     return router
 
 
+def _audit_import_batch(
+    workbench: WorkbenchSession,
+    batch: Any,
+    operation: str,
+    *,
+    old_hash: str | None = None,
+) -> None:
+    path = workbench.workspace / "imports" / "batches" / f"{batch.id}.yaml"
+    workbench.audit_path_mutation(
+        path=path,
+        object_type="import_batch",
+        object_id=batch.id,
+        operation=operation,
+        old_hash=old_hash,
+    )
+
+
 async def _watch_workspace(workbench: ResearchWorkbench, stop_event: asyncio.Event) -> None:
     try:
         async for changes in awatch(workbench.workspace, stop_event=stop_event, debounce=500):
@@ -692,7 +890,7 @@ async def _watch_workspace(workbench: ResearchWorkbench, stop_event: asyncio.Eve
         return
 
 
-def _install_error_handlers(app: FastAPI, workbench: ResearchWorkbench) -> None:
+def _install_error_handlers(app: FastAPI, workbench: WorkbenchSession) -> None:
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
         return _error_response(
@@ -705,6 +903,31 @@ def _install_error_handlers(app: FastAPI, workbench: ResearchWorkbench) -> None:
     @app.exception_handler(EditConflictError)
     async def edit_conflict(_request: Request, exc: EditConflictError) -> JSONResponse:
         return _error_response(409, "edit_conflict", str(exc))
+
+    @app.exception_handler(NoWorkspaceSelectedError)
+    async def no_workspace(_request: Request, exc: NoWorkspaceSelectedError) -> JSONResponse:
+        return _error_response(409, "workspace_required", str(exc))
+
+    @app.exception_handler(LauncherDisabledError)
+    async def launcher_disabled(_request: Request, exc: LauncherDisabledError) -> JSONResponse:
+        return _error_response(403, "launcher_disabled", str(exc))
+
+    @app.exception_handler(ImportLimitError)
+    async def import_limit(_request: Request, exc: ImportLimitError) -> JSONResponse:
+        return _error_response(413, "import_limit_exceeded", str(exc))
+
+    @app.exception_handler(ImportBatchNotFoundError)
+    async def import_not_found(_request: Request, exc: ImportBatchNotFoundError) -> JSONResponse:
+        return _error_response(404, "import_not_found", str(exc))
+
+    @app.exception_handler(ImportRemoteError)
+    async def import_remote(_request: Request, exc: ImportRemoteError) -> JSONResponse:
+        return _error_response(502, "remote_import_failed", str(exc))
+
+    @app.exception_handler(ImportParseError)
+    @app.exception_handler(ImportServiceError)
+    async def import_error(_request: Request, exc: ImportServiceError) -> JSONResponse:
+        return _error_response(400, "invalid_import", str(exc))
 
     @app.exception_handler(UnsafeWorkspacePathError)
     @app.exception_handler(UnsupportedEditableFileError)
@@ -722,6 +945,10 @@ def _install_error_handlers(app: FastAPI, workbench: ResearchWorkbench) -> None:
     async def malformed_workspace(_request: Request, exc: WorkspaceDataError) -> JSONResponse:
         return _error_response(422, "malformed_workspace_file", _safe_message(exc, workbench))
 
+    @app.exception_handler(WorkspaceError)
+    async def workspace_error(_request: Request, exc: WorkspaceError) -> JSONResponse:
+        return _error_response(400, "invalid_workspace", _safe_message(exc, workbench))
+
     @app.exception_handler(EvidenceStoreError)
     @app.exception_handler(WorkflowError)
     @app.exception_handler(RuntimeError)
@@ -734,8 +961,10 @@ def _install_error_handlers(app: FastAPI, workbench: ResearchWorkbench) -> None:
         return _error_response(exc.status_code, "http_error", str(exc.detail))
 
 
-def _safe_message(exc: Exception, workbench: ResearchWorkbench) -> str:
-    message = str(exc).replace(str(workbench.workspace), "<workspace>")
+def _safe_message(exc: Exception, workbench: WorkbenchSession) -> str:
+    message = str(exc)
+    if workbench.current is not None:
+        message = message.replace(str(workbench.current.workspace), "<workspace>")
     return redact_sensitive_text(message)
 
 

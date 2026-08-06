@@ -51,6 +51,57 @@ class DashboardResponse(BaseModel):
     submission_blockers: list[dict[str, Any]]
     recent_changes: list[dict[str, Any]]
     warnings: list[dict[str, Any]]
+    imports: dict[str, Any]
+
+
+class WorkspaceCreateRequest(BaseModel):
+    path: str = Field(min_length=1)
+    name: str | None = None
+
+
+class WorkspaceOpenRequest(BaseModel):
+    path: str = Field(min_length=1)
+
+
+class OnboardingUpdateRequest(BaseModel):
+    completed: bool
+
+
+class BibliographyImportRequest(BaseModel):
+    content: str = Field(min_length=1)
+    filename: str = "bibliography.bib"
+
+
+class RemoteIdentifiersRequest(BaseModel):
+    values: list[str] = Field(min_length=1)
+    download_pdf: bool = False
+
+
+class UrlImportRequest(BaseModel):
+    url: str = Field(min_length=1)
+    download: bool = False
+
+
+class ImportCandidateUpdateRequest(BaseModel):
+    selected: bool | None = None
+    title: str | None = None
+    authors: list[str] | None = None
+    year: int | None = Field(default=None, ge=0)
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    url: str | None = None
+    abstract: str | None = None
+    keywords: list[str] | None = None
+    tags: list[str] | None = None
+    citation_key: str | None = None
+    duplicate_action: Literal["skip", "merge", "distinct"] | None = None
+    replace_fields: list[str] | None = None
+    project_id: str | None = None
+    download_pdf: bool | None = None
+
+    def changes(self) -> dict[str, Any]:
+        return self.model_dump(exclude_unset=True)
 
 
 class SearchResponse(BaseModel):

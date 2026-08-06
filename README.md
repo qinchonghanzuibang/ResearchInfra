@@ -24,9 +24,14 @@ chatbot dashboard, or a second source of truth.
 
 ## What v1 Provides
 
-- `researchinfra ui --workspace PATH` for the local React/FastAPI Workbench,
-  including dashboard, inbox, library, projects, claims, evidence graph, agents,
-  search, settings, and safe draft editing.
+- `researchinfra ui` for a local Workspace Launcher, or
+  `researchinfra ui --workspace PATH` for direct launch into the React/FastAPI
+  Workbench. The application includes onboarding, an Import Hub, dashboard,
+  inbox, library, projects, claims, evidence graph, agents, search, settings,
+  and safe draft editing.
+- Preview-first imports for PDFs, Markdown, text, HTML, BibTeX, RIS, CSL JSON,
+  Zotero JSON, arXiv, DOI, and safe HTTP(S) URLs, backed by durable import
+  batches and workspace-managed source files.
 - Durable exact-quote evidence spans under `memory/evidence/`, conservative
   claim relationships, and a rebuildable SQLite/FTS search index under the
   ignored `.researchinfra/cache/` directory.
@@ -191,6 +196,42 @@ Open the checked-in demo directly in the local Workbench—no API key is needed:
 
 ```bash
 researchinfra ui --workspace examples/v1-loop
+```
+
+### Start From an Empty Workspace
+
+The main first-run path does not require an example workspace or provider:
+
+```bash
+researchinfra ui
+```
+
+In the local launcher, enter a new directory and choose **Create workspace**.
+The onboarding panel leads to **Import**, where files can be dropped, selected
+individually, or selected as a folder in browsers that support folder picking.
+Bibliography exports can be uploaded as BibTeX, RIS, CSL JSON, or common Zotero
+JSON; arXiv IDs, DOI values, and HTTP(S) URLs have dedicated inputs.
+
+Every import is analyzed before it changes the source registry. Review parsed
+metadata, warnings, attachments, and deterministic duplicate matches; correct
+fields, add tags or a project, then choose skip, conservative metadata merge,
+or import separately. Imported files are copied into
+`sources/files/<hash-prefix>/`, extracted text is written through the existing
+document pipeline, and search is refreshed after the batch. DOI-only and other
+metadata-only papers remain valid, inspectable Library sources.
+
+Interrupted batches are marked resumable on restart and can be retried from the
+Import Hub. Canonical batch records live in `imports/batches/`; temporary upload
+staging and the SQLite index remain disposable. Equivalent provider-free CLI
+flows use the same service:
+
+```bash
+researchinfra import files paper.pdf notes.md --workspace my-research --dry-run
+researchinfra import bibliography library.bib --workspace my-research --yes
+researchinfra import arxiv 2401.01234 --workspace my-research --metadata-only --yes
+researchinfra import doi 10.1000/example --workspace my-research --yes
+researchinfra import url https://example.org/paper --workspace my-research --yes
+researchinfra import status --workspace my-research
 ```
 
 The server binds to `127.0.0.1` by default. The UI and API read the canonical

@@ -7,12 +7,14 @@ import {
   FlaskConical,
   Inbox,
   Link2Off,
+  UploadCloud,
 } from "lucide-react"
 import { Link } from "react-router-dom"
 
 import { api } from "../api"
 import { EmptyState, ErrorState, LoadingState, PageHeader, Panel, StatusBadge } from "../components"
 import type { Dashboard } from "../types"
+import { OnboardingPanel } from "./OnboardingPanel"
 
 export function HomePage() {
   const dashboard = useQuery({
@@ -39,7 +41,12 @@ export function HomePage() {
         actions={<StatusBadge value={attentionCount ? `${attentionCount} need attention` : "ready"} />}
       />
 
+      <OnboardingPanel />
+
+      {!data.active_projects.length && !data.unprocessed_inbox.length && !data.imports.recent.length && <section className="empty-workspace-hero"><div className="empty-hero-icon"><UploadCloud /></div><div><div className="eyebrow">Empty workspace</div><h2>Bring in the research you already have</h2><p>Start with a PDF, notes, a bibliography export, arXiv identifiers, DOIs, or an existing web source. You will preview everything before it changes canonical state.</p></div><Link className="button" to="/import">Open Import Hub <ArrowRight /></Link></section>}
+
       <div className="summary-grid">
+        <SummaryCard icon={<UploadCloud />} label="Recent imports" value={data.imports.recent.length} to="/import" />
         <SummaryCard icon={<Inbox />} label="Unprocessed inbox" value={data.unprocessed_inbox.length} to="/inbox" />
         <SummaryCard icon={<FlaskConical />} label="Running or failed runs" value={data.running_or_failed_runs.length} to="/projects" />
         <SummaryCard icon={<Link2Off />} label="Claims needing evidence" value={data.claim_attention.length} to="/projects" />
@@ -106,6 +113,14 @@ export function HomePage() {
           ) : (
             <EmptyState title="No validation warnings" detail="Malformed files and submission blockers will surface here without changing them." />
           )}
+        </Panel>
+
+        <Panel title="Import state" subtitle="Durable batches and extraction attention">
+          {data.imports.interrupted.length || data.imports.failed.length || data.imports.unextracted_sources.length || data.imports.duplicate_attention.length ? <div className="stack-list compact">
+            {data.imports.interrupted.map((batch) => <Link className="attention-row" to="/import" key={batch.id}><CircleAlert /><div><strong>{batch.source_descriptor}</strong><span>Interrupted import can be retried safely.</span></div><StatusBadge value="interrupted" /></Link>)}
+            {data.imports.failed.map((batch) => <Link className="attention-row" to="/import" key={batch.id}><FileWarning /><div><strong>{batch.source_descriptor}</strong><span>{batch.failed_count} item failed.</span></div><StatusBadge value="failed" /></Link>)}
+            {data.imports.duplicate_attention.map((item) => <Link className="attention-row" to="/import" key={item.candidate_id}><Link2Off /><div><strong>{item.title || "Untitled candidate"}</strong><span>Duplicate decision needs review.</span></div></Link>)}
+          </div> : <EmptyState title="Imports are settled" detail="Interrupted, failed, unextracted, or unresolved imports will appear here." action={<Link className="button secondary" to="/import">Import research</Link>} />}
         </Panel>
       </div>
     </div>

@@ -23,10 +23,15 @@ env/
 # Derived ResearchInfra indexes and mutation logs
 **/.researchinfra/cache/
 **/.researchinfra/audit.jsonl
+**/.researchinfra/import-staging/
 
 # Frontend dependencies and reports
 web/node_modules/
 web/coverage/
+web/playwright-report/
+web/test-results/
+web/.playwright/
+.playwright/
 
 # Local outputs
 my-research/

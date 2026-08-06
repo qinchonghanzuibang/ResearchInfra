@@ -9,6 +9,26 @@ export type Workspace = {
   workspace_path: string
 }
 
+export type RecentWorkspace = {
+  path: string
+  name: string
+  last_opened_at: string
+}
+
+export type LauncherStatus = {
+  launcher_enabled: boolean
+  switching_enabled: boolean
+  selected: { name: string; path?: string } | null
+  recent: RecentWorkspace[]
+}
+
+export type OnboardingState = {
+  completed: boolean
+  show: boolean
+  empty: boolean
+  steps: Array<{ id: string; label: string; complete: boolean }>
+}
+
 export type Project = {
   id: string
   title: string
@@ -54,6 +74,16 @@ export type Source = {
   source_type: string
   tags: string[]
   local?: { path: string; filename: string; extension?: string }
+  url?: { url: string; domain?: string }
+  doi?: string
+  arxiv_id?: string
+  citation_key?: string
+  venue?: string
+  year?: number
+  import_batch_id?: string
+  file_sha256?: string
+  duplicate_of?: string
+  raw_metadata?: Record<string, unknown>
 }
 
 export type DocumentRecord = {
@@ -134,6 +164,74 @@ export type Dashboard = {
   submission_blockers: any[]
   recent_changes: any[]
   warnings: any[]
+  imports: {
+    interrupted: ImportBatch[]
+    failed: ImportBatch[]
+    recent: ImportBatch[]
+    unextracted_sources: Source[]
+    duplicate_attention: Array<{ batch_id: string; candidate_id: string; title?: string }>
+  }
+}
+
+export type DuplicateMatch = {
+  source_id: string
+  confidence: "high" | "possible"
+  reasons: string[]
+  compared_identifiers: Record<string, string>
+}
+
+export type ImportCandidate = {
+  id: string
+  selected: boolean
+  title?: string
+  authors: string[]
+  year?: number
+  venue?: string
+  source_type: string
+  doi?: string
+  arxiv_id?: string
+  url?: string
+  abstract?: string
+  keywords: string[]
+  tags: string[]
+  citation_key?: string
+  attachment_available: boolean
+  upload_name?: string
+  size_bytes?: number
+  file_sha256?: string
+  warnings: string[]
+  duplicate?: DuplicateMatch
+  duplicate_action: "skip" | "merge" | "distinct"
+  project_id?: string
+}
+
+export type ImportBatchItem = {
+  candidate: ImportCandidate
+  status: string
+  operation?: string
+  source_id?: string
+  document_id?: string
+  warnings: string[]
+  error?: string
+  retry_count: number
+  retryable: boolean
+}
+
+export type ImportBatch = {
+  id: string
+  created_at: string
+  updated_at: string
+  input_type: string
+  status: string
+  source_descriptor: string
+  items: ImportBatchItem[]
+  warnings: string[]
+  error?: string
+  candidate_count: number
+  imported_count: number
+  skipped_count: number
+  duplicate_count: number
+  failed_count: number
 }
 
 export type GraphData = {

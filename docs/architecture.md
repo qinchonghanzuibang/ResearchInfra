@@ -30,6 +30,12 @@ authentication, and provider-specific assumptions.
    workspace root and workspace-relative file references.
 10. **The SQLite index** under `.researchinfra/cache/` is derived from canonical
     files, disposable, and rebuilt at startup or after external file changes.
+11. **Application preferences** use `platformdirs` for launcher recents and
+    onboarding display state. They are local product preferences, not research
+    evidence and not repository files.
+12. **Import services** own analysis, normalization, duplicate decisions,
+    streaming storage, durable work state, extraction, and index refresh. Both
+    CLI and HTTP adapters invoke this layer directly.
 
 ## Workbench data flow
 
@@ -46,6 +52,28 @@ Saved document selections are exact-quote records in `memory/evidence/`; claim
 links reference their stable IDs and never become “supported” merely by being
 attached.
 
+## Import data flow
+
+The launcher selects one validated workspace for the application facade. A
+multipart upload is streamed into `.researchinfra/import-staging/<batch-id>/`
+while enforcing item, file, batch, and remote limits and computing SHA-256.
+Bibliographic inputs are parsed into typed candidates; arXiv and DOI use
+structured endpoints. Analyze writes an `imports/batches/<batch-id>.yaml`
+preview but does not register a source.
+
+At commit, the single in-process worker frequently persists item state. It
+atomically promotes attachments into content-addressed `sources/files/`, writes
+the canonical source registry and safe audit metadata, extracts supported
+documents, and performs one derived-index refresh after batch work. A restart
+marks nonterminal work interrupted. Retry reuses recorded source IDs and file
+hashes, so completed registration and copying are idempotent.
+
+Duplicate detection is deterministic: identical SHA-256, normalized DOI, and
+normalized arXiv IDs are high-confidence; normalized title with compatible year
+and overlapping authors is only a possible match. The user chooses skip,
+conservative merge, or distinct import. Raw bibliographic fields are retained,
+but host-specific absolute attachment paths are redacted before persistence.
+
 ## Design Boundaries
 
 ResearchInfra tracks research state. It does not claim scientific conclusions,
@@ -54,9 +82,10 @@ Claims should be tied to evidence links, and agent tasks should keep human
 approval explicit.
 
 The HTTP process binds to loopback by default. There is no authentication layer,
-so remote binding requires the explicit CLI guard and is not the normal security
-boundary. API responses redact provider details and never return credential
-values.
+so remote binding requires the explicit CLI guard and an explicit workspace.
+Launcher mode, switching, recents, and local path responses are disabled for
+remote binding. Normal API responses use workspace-relative paths, redact
+provider details, and never return credential values.
 
 The v1 execution bridge is intentionally narrow. Manual task runs print
 instructions and write result files. Shell task runs execute only

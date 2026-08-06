@@ -44,7 +44,9 @@ def workspace(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def client(workspace: Path):  # type: ignore[no-untyped-def]
-    with TestClient(create_app(workspace)) as test_client:
+    with TestClient(
+        create_app(workspace, preferences_dir=workspace.parent / "preferences")
+    ) as test_client:
         yield test_client
 
 
@@ -317,7 +319,9 @@ def test_malformed_yaml_has_structured_recovery_error(workspace: Path) -> None:
     (workspace / ".researchinfra" / "sources.yaml").write_text(
         "sources: [unterminated", encoding="utf-8"
     )
-    with TestClient(create_app(workspace)) as test_client:
+    with TestClient(
+        create_app(workspace, preferences_dir=workspace.parent / "preferences")
+    ) as test_client:
         response = test_client.get("/api/v1/sources")
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "malformed_workspace_file"

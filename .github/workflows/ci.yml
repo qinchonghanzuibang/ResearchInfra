@@ -39,6 +39,43 @@ jobs:
       - run: python -m ruff format --check .
       - run: python -m pytest
 
+  browser:
+    name: Chromium product workflow
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v4
+        with:
+          path: .playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('web/package-lock.json') }}
+      - run: npm --prefix web ci
+      - run: python -m pip install -e ".[ui]"
+      - run: npm --prefix web run build
+      - name: Install Chromium and Linux dependencies
+        run: PLAYWRIGHT_BROWSERS_PATH=.playwright npm --prefix web exec playwright install --with-deps chromium
+      - name: Run real-browser workflows, visual matrix, and axe checks
+        run: npm --prefix web run test:e2e
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: |
+            web/playwright-report
+            web/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
   package:
     name: Build wheel and smoke-test packaged UI
     runs-on: ubuntu-latest
@@ -70,10 +107,15 @@ jobs:
           assert (static / "index.html").is_file()
           assert any((static / "assets").iterdir())
           PY
-      - name: Smoke-test packaged health endpoint and SPA
+      - name: Smoke-test packaged launcher, direct workspace, SPA, and PDF import
         run: |
-          PYTHONPATH="$WHEEL_TARGET" python -m researchinfra ui \
-            --workspace examples/v1-loop --no-open --port 8765 &
+          PACKAGE_WORK="$(mktemp -d)"
+          echo "PACKAGE_WORK=$PACKAGE_WORK" >> "$GITHUB_ENV"
+          (
+            cd "$PACKAGE_WORK"
+            RESEARCHINFRA_PREFERENCES_DIR="$PACKAGE_WORK/preferences" \
+              PYTHONPATH="$WHEEL_TARGET" python -m researchinfra ui --no-open --port 8765
+          ) &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID"' EXIT
           python - <<'PY'
@@ -83,13 +125,98 @@ jobs:
 
           for _ in range(40):
               try:
-                  with urllib.request.urlopen("http://127.0.0.1:8765/api/v1/health") as response:
-                      assert json.load(response)["status"] == "ok"
+                  with urllib.request.urlopen("http://127.0.0.1:8765/api/v1/launcher/status") as response:
+                      assert json.load(response)["item"]["selected"] is None
                   with urllib.request.urlopen("http://127.0.0.1:8765/") as response:
+                      assert b'<div id="root"></div>' in response.read()
+                  with urllib.request.urlopen("http://127.0.0.1:8765/import") as response:
                       assert b'<div id="root"></div>' in response.read()
                   break
               except OSError:
                   time.sleep(0.25)
           else:
-              raise SystemExit("packaged Workbench did not become healthy")
+              raise SystemExit("packaged launcher did not become healthy")
+          PY
+          kill "$SERVER_PID"
+          wait "$SERVER_PID" || true
+          trap - EXIT
+
+          PYTHONPATH="$WHEEL_TARGET" python -m researchinfra init "$PACKAGE_WORK/workspace"
+          PACKAGE_PDF="$PACKAGE_WORK/package-paper.pdf" python - <<'PY'
+          import os
+          from pypdf import PdfWriter
+
+          writer = PdfWriter()
+          writer.add_blank_page(width=612, height=792)
+          writer.add_metadata({"/Title": "Packaged PDF Import"})
+          with open(os.environ["PACKAGE_PDF"], "wb") as handle:
+              writer.write(handle)
+          PY
+          (
+            cd "$PACKAGE_WORK"
+            PYTHONPATH="$WHEEL_TARGET" python -m researchinfra ui \
+              --workspace "$PACKAGE_WORK/workspace" --no-open --port 8765
+          ) &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID"' EXIT
+          PACKAGE_PDF="$PACKAGE_WORK/package-paper.pdf" python - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.request
+
+          base = "http://127.0.0.1:8765"
+          for _ in range(40):
+              try:
+                  with urllib.request.urlopen(f"{base}/api/v1/health") as response:
+                      assert json.load(response)["status"] == "ok"
+                  break
+              except OSError:
+                  time.sleep(0.25)
+          else:
+              raise SystemExit("packaged direct workspace did not become healthy")
+
+          boundary = "researchinfra-package-smoke"
+          pdf = open(os.environ["PACKAGE_PDF"], "rb").read()
+          body = (
+              f"--{boundary}\r\n"
+              'Content-Disposition: form-data; name="files"; filename="package-paper.pdf"\r\n'
+              "Content-Type: application/pdf\r\n\r\n"
+          ).encode() + pdf + (
+              f"\r\n--{boundary}\r\n"
+              'Content-Disposition: form-data; name="relative_paths"\r\n\r\n'
+              "package-paper.pdf\r\n"
+              f"--{boundary}--\r\n"
+          ).encode()
+          request = urllib.request.Request(
+              f"{base}/api/v1/imports/upload",
+              data=body,
+              headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+              method="POST",
+          )
+          with urllib.request.urlopen(request) as response:
+              batch = json.load(response)["item"]
+          assert batch["status"] == "preview"
+          commit = urllib.request.Request(
+              f"{base}/api/v1/imports/batches/{batch['id']}/commit", data=b"", method="POST"
+          )
+          with urllib.request.urlopen(commit):
+              pass
+          for _ in range(60):
+              with urllib.request.urlopen(
+                  f"{base}/api/v1/imports/batches/{batch['id']}"
+              ) as response:
+                  batch = json.load(response)["item"]
+              if batch["status"] not in {"queued", "processing"}:
+                  break
+              time.sleep(0.1)
+          assert batch["status"] in {"completed", "completed_with_warnings"}, batch
+          assert batch["items"][0]["source_id"]
+          assert batch["items"][0]["document_id"]
+          with urllib.request.urlopen(f"{base}/api/v1/sources") as response:
+              assert json.load(response)["total"] == 1
+          with urllib.request.urlopen(
+              f"{base}/library?type=documents&id={batch['items'][0]['document_id']}"
+          ) as response:
+              assert b'<div id="root"></div>' in response.read()
           PY

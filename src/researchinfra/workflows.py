@@ -154,6 +154,13 @@ class ProjectService:
         project = self.get(project_id)
         return self._append_link(project, "readings", reading_id, f"reading:{reading_id}")
 
+    def add_source(self, project_id: str, source_id: str) -> Project:
+        """Link an imported source to a project without inventing a Paper Card."""
+
+        self._require_file(self.workspace / ".researchinfra" / "sources.yaml", "Source registry")
+        project = self.get(project_id)
+        return self._append_link(project, "sources", source_id, f"source:{source_id}")
+
     def status(self, project_id: str) -> str:
         """Render a compact project status summary."""
 
@@ -200,6 +207,7 @@ class ProjectService:
             "owner",
             "ideas",
             "papers",
+            "sources",
             "readings",
             "claims",
             "experiments",

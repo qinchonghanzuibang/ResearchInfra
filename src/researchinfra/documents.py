@@ -181,6 +181,14 @@ class DocumentExtractor:
                 status="succeeded",
                 warnings=[],
             )
+        if suffix in {".html", ".htm"}:
+            text = extract_html_text(path.read_text(encoding="utf-8", errors="replace"))
+            return _ExtractionResult(
+                text=text,
+                content_type="html",
+                status="partial" if text else "failed",
+                warnings=["HTML extraction is lightweight and may omit important content."],
+            )
         return _ExtractionResult(
             text="",
             content_type="unknown",
