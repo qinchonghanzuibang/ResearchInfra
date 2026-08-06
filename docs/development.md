@@ -1,131 +1,120 @@
 # Development
 
-ResearchInfra supports three common local development workflows:
+ResearchInfra maintainers use the Conda environment named exactly
+`researchinfra`. It contains Python 3.12, Node.js 22, pip, and uv, so Python and
+frontend commands do not fall through to Conda `base` or an unrelated system
+runtime.
 
-- **pip/venv** for the standard Python toolchain.
-- **uv** for fast virtual environments and installs.
-- **conda** for contributors who manage Python with conda or mamba.
-
-Use one workflow per checkout. All workflows install the package in editable
-mode so local code changes are reflected immediately.
-
-## pip and venv
-
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-researchinfra --help
-python -m researchinfra --help
-python -m pytest
-```
-
-If your default `python` is older than 3.10, call a specific interpreter such as
-`python3.12`.
-
-## uv
-
-ResearchInfra does not require a checked-in `uv.lock` yet because the package is
-still a lightweight library foundation. Use uv for local editable installs:
-
-```bash
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install -e ".[dev]"
-uv run researchinfra --help
-uv run pytest
-```
-
-If you want to run without activating the environment, keep using `uv run`.
-
-## conda
-
-Create an environment from the included `environment.yml`:
+## First setup
 
 ```bash
 conda env create -f environment.yml
 conda activate researchinfra
-researchinfra --help
-python -m pytest
+uv pip install --python "$CONDA_PREFIX/bin/python" -e ".[dev,ui]"
+npm --prefix web install
 ```
 
-`mamba env create -f environment.yml` should work as a faster drop-in
-alternative when mamba is available.
-
-The conda environment uses Python 3.12, installs `pip`, and then installs
-ResearchInfra in editable mode with the `dev` optional dependency group.
-
-## Common Commands
-
-You can run commands directly:
+For an existing environment:
 
 ```bash
-python -m pytest
+conda env update -n researchinfra -f environment.yml --prune
+conda activate researchinfra
+uv pip install --python "$CONDA_PREFIX/bin/python" -e ".[dev,ui]"
+npm --prefix web install
+```
+
+Verify the interpreter before installing or testing:
+
+```bash
+python -c "import os, sys; print(sys.executable); print(os.environ.get('CONDA_DEFAULT_ENV'))"
+node --version
+npm --version
+uv --version
+```
+
+The Python executable and Node toolchain must resolve inside the
+`researchinfra` environment. Do not use Conda `base`, `uv sync`, or create a
+project `.venv`. The package remains compatible with standards-compliant pip
+and uv installs in other isolated environments.
+
+## Backend and production UI
+
+Build the browser assets and launch the same-process production server:
+
+```bash
+npm --prefix web run build
+researchinfra ui --workspace examples/v1-loop
+```
+
+Use `--no-open` for non-interactive runs. The default bind is
+`127.0.0.1:8765`; a non-loopback host is rejected unless `--allow-remote` is
+also supplied. The packaged wheel includes `researchinfra/web/static`, so
+Node.js is not required at runtime.
+
+## Frontend development
+
+Run FastAPI reload and Vite in separate activated Conda terminals:
+
+```bash
+researchinfra ui --workspace examples/v1-loop --reload --no-open
+npm --prefix web run dev
+```
+
+Vite listens on `127.0.0.1:5173` and proxies `/api` to the local Python server.
+Frontend source lives under `web/`; production output is generated under
+`src/researchinfra/web/static/` and is included as package data.
+
+## Quality gates
+
+Run the complete local gate from the activated environment, or prefix commands
+with `conda run -n researchinfra` in non-interactive shells:
+
+```bash
 python -m ruff check .
-python -m ruff format .
+python -m ruff format --check .
+python -m pytest
+npm --prefix web run lint
+npm --prefix web run test -- --run
+npm --prefix web run build
 python -m build
 ```
 
-Or use the Makefile:
+The backend tests cover API behavior, path containment, atomic writes,
+optimistic conflicts, redaction, index refresh, and packaged SPA routing. The
+Vitest suite uses mocked API responses for the shell, dashboard, inbox, project,
+claim/evidence, graph, draft-conflict, and settings flows.
+
+## Wheel verification without a virtual environment
+
+Install into a temporary target while remaining in the Conda environment:
 
 ```bash
-make install
-make install-dev
-make test
-make lint
-make format
-make clean
+WHEEL_TARGET="$(mktemp -d)"
+python -m pip install --no-deps --target "$WHEEL_TARGET" dist/*.whl
+PYTHONPATH="$WHEEL_TARGET" python -m researchinfra ui --help
+PYTHONPATH="$WHEEL_TARGET" python -c \
+  "from pathlib import Path; import researchinfra.web; print(list((Path(researchinfra.web.__file__).parent / 'static').iterdir()))"
 ```
 
-The Makefile uses `PYTHON ?= python`. Activate your environment first, or pass
-an interpreter explicitly, for example `make PYTHON=.venv/bin/python test`.
+Remove the temporary target when finished. This does not install anything into
+Conda `base` and does not create a local virtual environment.
 
-## Test Workflow
+## Canonical files and derived state
 
-Run the full test suite before committing:
+Markdown, YAML, JSON, LaTeX, and BibTeX remain authoritative. The Workbench's
+SQLite file at `.researchinfra/cache/index.sqlite3` is ignored, can be deleted,
+and rebuilds from those files. `watchfiles` detects edits made by the CLI, VS
+Code, or another editor. The Settings page and `POST /api/v1/index/rebuild`
+provide an explicit rebuild when diagnosing external changes.
 
-```bash
-python -m pytest
-```
-
-Smoke-test the CLI and workspace initializer:
-
-```bash
-researchinfra --help
-python -m researchinfra --help
-researchinfra init /tmp/researchinfra-smoke
-```
-
-The smoke workspace is local output and should not be committed.
-
-## Formatting and Linting
-
-Ruff is the only quality tool in the v1 developer setup. It handles linting,
-import sorting, and formatting while keeping dependencies small:
-
-```bash
-python -m ruff check .
-python -m ruff format .
-```
-
-Run `python -m ruff check --fix .` to apply safe lint fixes.
-
-Static type checking with mypy is future work. The package is typed and ships
-`py.typed`, but the project does not yet enforce a mypy gate in CI.
+GUI mutation metadata is appended to ignored
+`.researchinfra/audit.jsonl`. Records contain paths and hashes, never document
+contents or secret values.
 
 ## Troubleshooting
 
-If editable installation fails because your Python is too old, use Python 3.10
-or newer. Python 3.12 is recommended for local development.
-
-If `researchinfra` is not found after installation, confirm that your virtual
-environment is active or run the command through the interpreter:
-
-```bash
-python -m researchinfra --help
-```
-
-If build isolation tries to download packages in a restricted environment, use a
-network-enabled environment or preinstall the build requirements from
-`pyproject.toml`.
+If the Workbench dependency import fails, rerun the explicit uv install above.
+If the frontend is missing, run `npm --prefix web run build`. A malformed YAML
+response names the affected workspace file and recommends repair or restoration
+without replacing the file. An HTTP 409 draft save means another editor changed
+the file; reload and merge rather than overwriting it.

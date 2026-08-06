@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -51,17 +55,72 @@ def validate_yaml_records(
 
 
 def write_yaml(path: Path, data: object, *, create_parents: bool = True) -> None:
-    """Write YAML and turn workspace I/O failures into user-facing errors."""
+    """Validate serialization and atomically replace a workspace YAML file."""
 
     try:
         if create_parents:
             path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        rendered = yaml.safe_dump(data, sort_keys=False)
+        # Round-trip before touching the destination so unserializable or malformed
+        # output can never replace a valid user file.
+        yaml.safe_load(rendered)
+        atomic_write_text(path, rendered, create_parents=create_parents)
     except (OSError, yaml.YAMLError) as exc:
         raise WorkspaceDataError(
             f"Could not write workspace YAML/config file: {path}. "
             "Check permissions and the path, then retry."
         ) from exc
+
+
+def atomic_write_text(path: Path, content: str, *, create_parents: bool = True) -> None:
+    """Write UTF-8 text through a same-directory temporary file and ``os.replace``."""
+
+    if create_parents:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    previous_mode: int | None = None
+    if path.exists():
+        previous_mode = stat.S_IMODE(path.stat().st_mode)
+    temporary_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary_name = handle.name
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if previous_mode is not None:
+            os.chmod(temporary_name, previous_mode)
+        os.replace(temporary_name, path)
+        temporary_name = None
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except OSError as exc:
+        raise WorkspaceDataError(
+            f"Could not atomically write workspace file: {path}. "
+            "Check permissions and available disk space, then retry."
+        ) from exc
+    finally:
+        if temporary_name is not None:
+            try:
+                Path(temporary_name).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def content_hash(content: str | bytes) -> str:
+    """Return the stable SHA-256 hash used for optimistic concurrency."""
+
+    value = content.encode("utf-8") if isinstance(content, str) else content
+    return hashlib.sha256(value).hexdigest()
 
 
 def _malformed_file_message(path: Path) -> str:

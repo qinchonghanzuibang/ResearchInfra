@@ -16,7 +16,12 @@ from researchinfra.schemas import (
     TableRecord,
 )
 from researchinfra.workflows import ProjectService, WorkflowError
-from researchinfra.workspace_files import read_yaml_mapping, validate_yaml_records, write_yaml
+from researchinfra.workspace_files import (
+    atomic_write_text,
+    read_yaml_mapping,
+    validate_yaml_records,
+    write_yaml,
+)
 
 
 class ResultRegistryError(WorkflowError):
@@ -66,7 +71,7 @@ class ResultRegistry:
         if bundle.warnings:
             lines.extend(["", "## Warnings", ""])
             lines.extend(f"- {warning}" for warning in bundle.warnings)
-        path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+        atomic_write_text(path, "\n".join(lines).strip() + "\n")
         return bundle, path
 
     def collect(self, project_id: str) -> ResultBundle:
@@ -168,7 +173,7 @@ class ResultRegistry:
             warnings=warnings,
         )
         _write_yaml(yaml_path, table.model_dump(mode="json"))
-        markdown_path.write_text(_render_table_markdown(table) + "\n", encoding="utf-8")
+        atomic_write_text(markdown_path, _render_table_markdown(table) + "\n")
         self.collect(project_id)
         return table, yaml_path, markdown_path
 
@@ -205,7 +210,7 @@ class ResultRegistry:
             warnings=warnings,
         )
         _write_yaml(yaml_path, figure.model_dump(mode="json"))
-        markdown_path.write_text(_render_figure_markdown(figure) + "\n", encoding="utf-8")
+        atomic_write_text(markdown_path, _render_figure_markdown(figure) + "\n")
         self.collect(project_id)
         return figure, yaml_path, markdown_path
 

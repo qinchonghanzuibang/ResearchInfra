@@ -1,0 +1,2 @@
+# Generated production SPA bundles are not source-formatted artifacts.
+src/researchinfra/web/static/assets/* -whitespace

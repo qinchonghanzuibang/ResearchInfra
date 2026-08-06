@@ -22,7 +22,12 @@ from researchinfra.schemas import (
     utc_now,
 )
 from researchinfra.sources import SourceRegistry
-from researchinfra.workspace_files import read_yaml_mapping, validate_yaml_model, write_yaml
+from researchinfra.workspace_files import (
+    atomic_write_text,
+    read_yaml_mapping,
+    validate_yaml_model,
+    write_yaml,
+)
 
 
 class DocumentError(RuntimeError):
@@ -83,7 +88,7 @@ class DocumentStore:
         metadata_path = document_dir / "metadata.yaml"
         metadata["text_path"] = _relative(text_path, self.workspace)
         metadata["metadata_path"] = _relative(metadata_path, self.workspace)
-        text_path.write_text(text, encoding="utf-8")
+        atomic_write_text(text_path, text)
         document = validate_yaml_model(Document, metadata, path=metadata_path)
         write_yaml(metadata_path, document.model_dump(mode="json"))
         return document

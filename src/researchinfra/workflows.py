@@ -12,6 +12,7 @@ from textwrap import dedent
 from researchinfra.schemas import AgentTask, Experiment, Project, Run, utc_now
 from researchinfra.skills import SkillRunner
 from researchinfra.workspace_files import (
+    atomic_write_text,
     read_yaml_mapping,
     validate_yaml_model,
     validate_yaml_records,
@@ -181,6 +182,41 @@ class ProjectService:
             """
         ).strip()
 
+    def update(self, project_id: str, **changes: object) -> Project:
+        """Validate and persist normal editable project fields."""
+
+        editable = {
+            "title",
+            "description",
+            "thesis",
+            "research_question",
+            "motivation",
+            "status",
+            "open_questions",
+            "decisions",
+            "risks",
+            "next_actions",
+            "target_venue",
+            "owner",
+            "ideas",
+            "papers",
+            "readings",
+            "claims",
+            "experiments",
+            "artifacts",
+        }
+        unexpected = sorted(set(changes) - editable)
+        if unexpected:
+            raise WorkflowError(f"Project fields are not editable: {', '.join(unexpected)}")
+        project = self.get(project_id)
+        payload = project.model_dump()
+        payload.update(changes)
+        payload["updated_at"] = utc_now()
+        updated = Project.model_validate(payload)
+        self._write(updated)
+        self.write_context(updated)
+        return updated
+
     def write_context(self, project: Project) -> Path:
         """Write an up-to-date Markdown context file for skills."""
 
@@ -235,7 +271,7 @@ class ProjectService:
             for claims. Mark missing content and missing experiments explicitly.
             """
         ).strip()
-        context_path.write_text(content + "\n", encoding="utf-8")
+        atomic_write_text(context_path, content + "\n")
         _write_yaml(
             base / "context" / "links.yaml",
             {
@@ -270,7 +306,8 @@ class ProjectService:
 
     def _write_readme(self, project: Project) -> None:
         readme = self.path_for(project) / "README.md"
-        readme.write_text(
+        atomic_write_text(
+            readme,
             dedent(
                 f"""
                 # {project.title}
@@ -292,7 +329,6 @@ class ProjectService:
                 """
             ).strip()
             + "\n",
-            encoding="utf-8",
         )
 
     def _require_file(self, path: Path, label: str) -> None:
@@ -361,9 +397,9 @@ class ExperimentService:
         ablation_path = base / "ablation_matrix.yaml"
         run_path = base / "run_registry.yaml"
         claim_path = base / "claim_evidence.yaml"
-        plan_path.write_text(
+        atomic_write_text(
+            plan_path,
             _experiment_plan_markdown(project, experiment) + "\n",
-            encoding="utf-8",
         )
         _write_yaml(
             baseline_path,
@@ -481,7 +517,7 @@ class DraftService:
         draft_dir = self.projects.path_for(project) / "draft"
         draft_dir.mkdir(parents=True, exist_ok=True)
         path = draft_dir / "outline.md"
-        path.write_text(_draft_outline_markdown(project, venue=venue) + "\n", encoding="utf-8")
+        atomic_write_text(path, _draft_outline_markdown(project, venue=venue) + "\n")
         return path
 
     def render_section_prompt(self, project_id: str, *, section: str) -> str:
@@ -504,7 +540,7 @@ class DraftService:
         draft_dir = self.projects.path_for(project) / "draft"
         draft_dir.mkdir(parents=True, exist_ok=True)
         path = draft_dir / f"{section}.md"
-        path.write_text(_draft_section_markdown(project, section=section) + "\n", encoding="utf-8")
+        atomic_write_text(path, _draft_section_markdown(project, section=section) + "\n")
         return path
 
 

@@ -1,8 +1,9 @@
 # Architecture
 
 ResearchInfra is organized around durable local files and small Python
-interfaces. The project intentionally avoids web UI concerns, cloud accounts,
-authentication, and provider-specific assumptions in the v1 foundation.
+interfaces. The optional local Workbench is another interface over those same
+services; the project still avoids cloud accounts, hosted collaboration,
+authentication, and provider-specific assumptions.
 
 ## Layers
 
@@ -22,6 +23,28 @@ authentication, and provider-specific assumptions in the v1 foundation.
    OpenAI-compatible APIs, LiteLLM, Ollama, Anthropic, OpenRouter, and vLLM.
 7. **Skills** package reusable research workflows as local YAML metadata plus
    Markdown prompt templates that can be overridden per workspace.
+8. **Application services** under `researchinfra.application` compose the
+   existing domain registries for both browser queries and safe mutations.
+9. **The versioned FastAPI layer** under `researchinfra.web` exposes those
+   services to the bundled React application. It accepts only a validated
+   workspace root and workspace-relative file references.
+10. **The SQLite index** under `.researchinfra/cache/` is derived from canonical
+    files, disposable, and rebuilt at startup or after external file changes.
+
+## Workbench data flow
+
+The browser calls `/api/v1`; routes validate typed Pydantic requests and invoke
+application/domain services. Those services validate models and atomically
+replace canonical YAML, Markdown, LaTeX, or BibTeX files. A metadata-only audit
+record captures the operation and content hashes. The watcher then refreshes
+the SQLite/FTS index. Deleting the index loses no research state.
+
+Editable draft endpoints allow only approved workspace-relative suffixes,
+resolve symlinks before access, and compare a SHA-256 content hash before save.
+An external edit therefore returns HTTP 409 instead of being overwritten.
+Saved document selections are exact-quote records in `memory/evidence/`; claim
+links reference their stable IDs and never become “supported” merely by being
+attached.
 
 ## Design Boundaries
 
@@ -29,6 +52,11 @@ ResearchInfra tracks research state. It does not claim scientific conclusions,
 invent missing results, or run provider-specific automation without an adapter.
 Claims should be tied to evidence links, and agent tasks should keep human
 approval explicit.
+
+The HTTP process binds to loopback by default. There is no authentication layer,
+so remote binding requires the explicit CLI guard and is not the normal security
+boundary. API responses redact provider details and never return credential
+values.
 
 The v1 execution bridge is intentionally narrow. Manual task runs print
 instructions and write result files. Shell task runs execute only

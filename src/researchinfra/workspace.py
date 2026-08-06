@@ -9,6 +9,7 @@ from textwrap import dedent
 from researchinfra.schemas import AgentBackendConfig, ModelProviderConfig, WorkspaceConfig
 from researchinfra.workspace_files import (
     WorkspaceDataError,
+    atomic_write_text,
     read_yaml_mapping,
     validate_yaml_model,
     write_yaml,
@@ -38,6 +39,7 @@ WORKSPACE_DIRECTORIES: tuple[str, ...] = (
     "sources/bib",
     "memory",
     "memory/documents",
+    "memory/evidence",
     "memory/papers",
     "memory/readings",
     "memory/claims",
@@ -226,7 +228,7 @@ def _write_yaml(path: Path, data: object, *, overwrite: bool) -> None:
 def _write_file(path: Path, content: str, *, overwrite: bool = False) -> None:
     if path.exists() and not overwrite:
         return
-    path.write_text(dedent(content).strip() + "\n", encoding="utf-8")
+    atomic_write_text(path, dedent(content).strip() + "\n")
 
 
 def _write_workspace_readme(workspace_path: Path, workspace_name: str, *, overwrite: bool) -> None:

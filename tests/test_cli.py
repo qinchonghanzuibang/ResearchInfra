@@ -1,3 +1,5 @@
+import builtins
+
 from researchinfra.cli import run
 
 
@@ -8,6 +10,46 @@ def test_cli_help(capsys) -> None:  # type: ignore[no-untyped-def]
     assert exit_code == 0
     assert "researchinfra" in captured.out
     assert "init" in captured.out
+
+
+def test_cli_ui_help_does_not_start_server(capsys) -> None:  # type: ignore[no-untyped-def]
+    exit_code = run(["ui", "--help"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "--workspace" in captured.out
+    assert "--allow-remote" in captured.out
+
+
+def test_cli_ui_missing_dependencies_is_actionable(tmp_path, capsys, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    workspace = tmp_path / "workspace"
+    assert run(["init", str(workspace)]) == 0
+    capsys.readouterr()
+    real_import = builtins.__import__
+
+    def missing_uvicorn(name, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if name == "uvicorn":
+            raise ImportError("simulated missing UI dependency")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing_uvicorn)
+    exit_code = run(["ui", "--workspace", str(workspace), "--no-open"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "Workbench dependencies are not installed" in captured.err
+    assert ".[ui]" in captured.err
+
+
+def test_cli_ui_rejects_accidental_public_binding(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
+    workspace = tmp_path / "workspace"
+    assert run(["init", str(workspace)]) == 0
+    capsys.readouterr()
+
+    exit_code = run(["ui", "--workspace", str(workspace), "--host", "0.0.0.0", "--no-open"])
+
+    assert exit_code == 2
+    assert "Refusing a non-loopback bind" in capsys.readouterr().err
 
 
 def test_cli_init_creates_workspace(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
