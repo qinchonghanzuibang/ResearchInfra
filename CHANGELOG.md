@@ -5,6 +5,18 @@ All notable changes to ResearchInfra will be documented here.
 The project follows Conventional Commits and aims to keep schema and workspace
 layout changes explicit.
 
+## Unreleased
+
+- Add the local ResearchInfra Workbench with a FastAPI/Uvicorn backend and a
+  bundled React/TypeScript/Vite frontend.
+- Add durable exact-quote evidence spans, claim attachment workflows, the
+  evidence graph, safe draft editing, explicit paper packaging and agent
+  execution confirmations, and metadata-only mutation auditing.
+- Add a disposable SQLite/FTS workspace index with external-edit refresh and
+  fallback search when FTS5 is unavailable.
+- Add Conda-first Python/Node/uv development, frontend and backend tests,
+  production asset packaging, and end-to-end wheel/server CI smoke coverage.
+
 ## 0.1.0 - 2026-06-19
 
 - Redact provider failure details so upstream responses cannot echo credentials

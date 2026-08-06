@@ -9,6 +9,7 @@ from pathlib import Path
 from researchinfra.schemas import Claim, EvidenceLink, Run, utc_now
 from researchinfra.workflows import ProjectService, WorkflowError
 from researchinfra.workspace_files import (
+    atomic_write_text,
     read_yaml_mapping,
     validate_yaml_model,
     validate_yaml_records,
@@ -108,9 +109,9 @@ class ClaimService:
             global_warnings.append("No run records found: result claims are unsupported.")
 
         checked: list[CheckedClaim] = []
-        for index, text in enumerate(claims, start=1):
+        for index, (text, stored_evidence) in enumerate(claims, start=1):
             claim_id = f"claim-{index:04d}"
-            evidence: list[EvidenceLink] = []
+            evidence: list[EvidenceLink] = list(stored_evidence)
             warnings: list[str] = []
             referenced_runs = [run_id for run_id in RUN_ID.findall(text) if run_id in run_ids]
             for run_id in referenced_runs:
@@ -133,8 +134,22 @@ class ClaimService:
                     "or run link."
                 )
 
+            contradicted = any(item.relationship == "contradicts" for item in evidence)
+            manually_linked = bool(stored_evidence)
+            if manually_linked and not contradicted:
+                warnings.append(
+                    "Linked evidence requires human verification; a link alone does not "
+                    "establish support."
+                )
+
             status = (
-                "supported" if evidence and not warnings else "partial" if evidence else "missing"
+                "contradicted"
+                if contradicted
+                else "supported"
+                if evidence and not warnings
+                else "partial"
+                if evidence
+                else "missing"
             )
             checked.append(
                 CheckedClaim(
@@ -164,7 +179,7 @@ class ClaimService:
         report_path = claim_dir / "claim_report.md"
         evidence_path = claim_dir / "claim_evidence.yaml"
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(report + "\n", encoding="utf-8")
+        atomic_write_text(report_path, report + "\n")
         evidence = _evidence_payload(project.id, checked, global_warnings)
         _write_yaml(evidence_path, evidence)
         _write_yaml(base / "experiments" / "claim_evidence.yaml", evidence)
@@ -177,9 +192,11 @@ class ClaimService:
             evidence_path=evidence_path,
         )
 
-    def _collect_claims(self, project_id: str, *, draft: str | Path | None) -> list[str]:
+    def _collect_claims(
+        self, project_id: str, *, draft: str | Path | None
+    ) -> list[tuple[str, list[EvidenceLink]]]:
         project = self.projects.get(project_id)
-        claims: list[str] = []
+        claims: list[tuple[str, list[EvidenceLink]]] = []
         for claim_ref in project.claims:
             resolved = self._resolve_claim(claim_ref)
             claims.append(resolved)
@@ -189,14 +206,17 @@ class ClaimService:
                 path = (self.workspace / path).resolve()
             if not path.exists():
                 raise ClaimCheckError(f"Draft not found: {path}")
-            claims.extend(_extract_claim_sentences(path.read_text(encoding="utf-8")))
-        return _dedupe([claim for claim in claims if claim.strip()])
+            claims.extend(
+                (text, []) for text in _extract_claim_sentences(path.read_text(encoding="utf-8"))
+            )
+        return _dedupe_claims([claim for claim in claims if claim[0].strip()])
 
-    def _resolve_claim(self, claim_ref: str) -> str:
+    def _resolve_claim(self, claim_ref: str) -> tuple[str, list[EvidenceLink]]:
         path = self.workspace / "memory" / "claims" / f"{claim_ref}.yaml"
         if path.exists():
-            return validate_yaml_model(Claim, _read_yaml(path), path=path).text
-        return claim_ref
+            claim = validate_yaml_model(Claim, _read_yaml(path), path=path)
+            return claim.text, list(claim.evidence)
+        return claim_ref, []
 
     def _run_ids(self, project_id: str) -> set[str]:
         project = self.projects.get(project_id)
@@ -299,5 +319,17 @@ def _dedupe(values: list[str]) -> list[str]:
     for value in values:
         if value not in seen:
             seen.add(value)
+            result.append(value)
+    return result
+
+
+def _dedupe_claims(
+    values: list[tuple[str, list[EvidenceLink]]],
+) -> list[tuple[str, list[EvidenceLink]]]:
+    seen: set[str] = set()
+    result: list[tuple[str, list[EvidenceLink]]] = []
+    for value in values:
+        if value[0] not in seen:
+            seen.add(value[0])
             result.append(value)
     return result

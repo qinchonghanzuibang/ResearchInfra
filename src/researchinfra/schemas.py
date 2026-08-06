@@ -20,14 +20,20 @@ class ResearchInfraModel(BaseModel):
 
 
 EvidenceKind = Literal[
+    "source",
+    "document",
+    "evidence_span",
+    "reading",
     "paper",
     "experiment",
     "run",
+    "metric",
     "figure",
     "table",
     "draft",
     "claim",
     "project",
+    "agent_task",
 ]
 
 
@@ -37,6 +43,7 @@ class EvidenceLink(ResearchInfraModel):
     kind: EvidenceKind
     ref: str = Field(..., min_length=1)
     note: str | None = None
+    relationship: Literal["supports", "partial", "contradicts", "related"] | None = None
 
 
 class Paper(ResearchInfraModel):
@@ -171,6 +178,23 @@ class EvidenceSpan(ResearchInfraModel):
     quote: str = Field(..., min_length=1)
     start_char: int | None = Field(default=None, ge=0)
     end_char: int | None = Field(default=None, ge=0)
+
+
+class SavedEvidenceSpan(ResearchInfraModel):
+    """A durable, project-linkable excerpt stored under ``memory/evidence``."""
+
+    id: str = Field(..., min_length=1)
+    source_id: str = Field(..., min_length=1)
+    document_id: str = Field(..., min_length=1)
+    section: str | None = None
+    chunk_id: str | None = None
+    quote: str = Field(..., min_length=1)
+    start_char: int | None = Field(default=None, ge=0)
+    end_char: int | None = Field(default=None, ge=0)
+    note: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    project_ids: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
 
 
 class Document(ResearchInfraModel):

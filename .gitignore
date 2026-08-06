@@ -20,6 +20,14 @@ venv/
 env/
 .env/
 
+# Derived ResearchInfra indexes and mutation logs
+**/.researchinfra/cache/
+**/.researchinfra/audit.jsonl
+
+# Frontend dependencies and reports
+web/node_modules/
+web/coverage/
+
 # Local outputs
 my-research/
 researchinfra-smoke/

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
+import os
 import re
 import sys
+import threading
+import webbrowser
 from collections.abc import Sequence
 
 import yaml
@@ -89,6 +93,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help="Confirm --reinitialize after reviewing files that will be replaced.",
+    )
+
+    ui_parser = subparsers.add_parser(
+        "ui",
+        help="Launch the local ResearchInfra Workbench.",
+        description="Serve the workspace-bound API and bundled Workbench frontend.",
+    )
+    ui_parser.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+    ui_parser.add_argument("--host", default="127.0.0.1", help="Bind host (localhost by default).")
+    ui_parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765).")
+    ui_parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Do not open the Workbench in the default browser.",
+    )
+    ui_parser.add_argument(
+        "--reload",
+        action="store_true",
+        help="Reload the Python server when backend files change.",
+    )
+    ui_parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Explicitly allow binding to a non-loopback interface.",
     )
 
     source_parser = subparsers.add_parser("source", help="Manage workspace research sources.")
@@ -517,6 +545,9 @@ def _run(argv: Sequence[str] | None = None) -> int:
     if args.command == "source":
         return _run_source(args)
 
+    if args.command == "ui":
+        return _run_ui(args)
+
     if args.command == "feed":
         return _run_feed(args)
 
@@ -564,6 +595,53 @@ def _run(argv: Sequence[str] | None = None) -> int:
 
     parser.print_help()
     return 0
+
+
+def _run_ui(args: argparse.Namespace) -> int:
+    if not 1 <= args.port <= 65535:
+        return _error("`--port` must be between 1 and 65535.", code=2)
+    if not _is_loopback_host(args.host) and not args.allow_remote:
+        return _error(
+            "Refusing a non-loopback bind. Add --allow-remote only after reviewing "
+            "the local-network security implications.",
+            code=2,
+        )
+    try:
+        import uvicorn
+
+        from researchinfra.web import create_app
+    except ImportError:
+        return _error(
+            "Workbench dependencies are not installed. Install the UI extra with "
+            '`uv pip install --python "$CONDA_PREFIX/bin/python" -e ".[ui]"`.',
+            code=2,
+        )
+
+    url_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
+    url = f"http://{url_host}:{args.port}"
+    if not args.no_open:
+        threading.Timer(0.8, webbrowser.open, args=(url,)).start()
+    if args.reload:
+        os.environ["RESEARCHINFRA_WORKSPACE"] = str(args.workspace)
+        uvicorn.run(
+            "researchinfra.web.dev:create_app_from_env",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            reload=True,
+        )
+    else:
+        uvicorn.run(create_app(args.workspace), host=args.host, port=args.port)
+    return 0
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _run_source(args: argparse.Namespace) -> int:

@@ -1,0 +1,764 @@
+"""FastAPI factory and versioned routes for ResearchInfra Workbench."""
+
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from watchfiles import awatch
+
+from researchinfra.application.evidence import EvidenceStoreError
+from researchinfra.application.services import ResearchWorkbench
+from researchinfra.application.storage import (
+    EditConflictError,
+    UnsafeWorkspacePathError,
+    UnsupportedEditableFileError,
+)
+from researchinfra.discovery import InboxItemNotFoundError, SourceEnricher
+from researchinfra.documents import DocumentExtractor, DocumentNotFoundError
+from researchinfra.models.adapters import redact_sensitive_text
+from researchinfra.results import ResultRegistry
+from researchinfra.sources import SourceNotFoundError
+from researchinfra.submission import SubmissionService
+from researchinfra.web.api_models import (
+    AgentRunRequest,
+    AgentTaskCreateRequest,
+    ApiErrorResponse,
+    ClaimCreateRequest,
+    ClaimUpdateRequest,
+    CollectionResponse,
+    DashboardResponse,
+    DraftUpdateRequest,
+    EvidenceAttachmentRequest,
+    EvidenceCreateRequest,
+    EvidenceGraphResponse,
+    HealthResponse,
+    ObjectResponse,
+    PaperInitRequest,
+    PaperPackageRequest,
+    ProjectCreateRequest,
+    ProjectResponse,
+    ProjectUpdateRequest,
+    RunCreateRequest,
+    SearchResponse,
+    SourceCreateRequest,
+    WorkspaceResponse,
+)
+from researchinfra.workflows import AgentTaskService, WorkflowError
+from researchinfra.workspace_files import WorkspaceDataError
+
+
+def create_app(workspace: str | Path) -> FastAPI:
+    """Create a workspace-bound app after validating its canonical marker."""
+
+    workbench = ResearchWorkbench(workspace)
+    stop_event = asyncio.Event()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        workbench.index.ensure_fresh()
+        watcher = asyncio.create_task(_watch_workspace(workbench, stop_event))
+        workbench.watcher_running = True
+        try:
+            yield
+        finally:
+            stop_event.set()
+            workbench.watcher_running = False
+            await watcher
+
+    app = FastAPI(
+        title="ResearchInfra Workbench API",
+        version="1",
+        lifespan=lifespan,
+    )
+    app.state.workbench = workbench
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "PUT"],
+        allow_headers=["Content-Type", "If-Match"],
+    )
+    _install_error_handlers(app, workbench)
+    app.include_router(_api_router(workbench), prefix="/api/v1")
+
+    static_dir = Path(__file__).with_name("static")
+    if (static_dir / "index.html").exists():
+        app.mount("/", SPAStaticFiles(directory=static_dir, html=True), name="workbench")
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def missing_frontend() -> Response:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "code": "frontend_not_built",
+                        "message": "Workbench frontend assets are not installed.",
+                        "details": {},
+                    }
+                },
+            )
+
+    return app
+
+
+def _api_router(workbench: ResearchWorkbench) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/health", response_model=HealthResponse)
+    def health() -> dict[str, Any]:
+        metadata = workbench.workspace_metadata()
+        return {
+            "status": "ok",
+            "workspace": metadata["name"],
+            "index": workbench.index.status(),
+        }
+
+    @router.get("/workspace", response_model=WorkspaceResponse)
+    def workspace_metadata() -> dict[str, Any]:
+        return workbench.workspace_metadata()
+
+    @router.get("/dashboard", response_model=DashboardResponse)
+    def dashboard() -> dict[str, Any]:
+        return workbench.dashboard()
+
+    @router.get("/diagnostics", response_model=ObjectResponse)
+    def diagnostics() -> dict[str, Any]:
+        return {"item": workbench.diagnostics()}
+
+    @router.get("/changes", response_model=CollectionResponse)
+    def changes(limit: int = Query(default=30, ge=1, le=200)) -> dict[str, Any]:
+        items = workbench.recent_changes(limit=limit)
+        return {"items": items, "total": len(items)}
+
+    @router.get("/index", response_model=ObjectResponse)
+    def index_status() -> dict[str, Any]:
+        return {"item": workbench.index.status()}
+
+    @router.post("/index/rebuild", response_model=ObjectResponse)
+    def rebuild_index() -> dict[str, Any]:
+        return {"item": workbench.index.rebuild()}
+
+    @router.get("/search", response_model=SearchResponse)
+    def search(
+        q: str = Query(min_length=1),
+        object_type: str | None = None,
+        project_id: str | None = None,
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> dict[str, Any]:
+        items = workbench.index.search(
+            q,
+            object_type=object_type,
+            project_id=project_id,
+            limit=limit,
+        )
+        return {"query": q, "items": items, "total": len(items)}
+
+    @router.get("/inbox", response_model=CollectionResponse)
+    def inbox(status: str | None = None) -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.inbox.list(status=status)]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/inbox/{item_id}", response_model=ObjectResponse)
+    def inbox_item(item_id: str) -> dict[str, Any]:
+        return {"item": workbench.inbox.get(item_id).model_dump(mode="json")}
+
+    @router.post("/inbox/{item_id}/promote", response_model=ObjectResponse)
+    def promote_inbox(item_id: str) -> dict[str, Any]:
+        path = workbench.workspace / ".researchinfra" / "inbox.yaml"
+        old_hash = workbench.path_hash(path)
+        item = workbench.inbox.promote(item_id)
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="inbox_item",
+            object_id=item_id,
+            operation="promote",
+            old_hash=old_hash,
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/inbox/{item_id}/skip", response_model=ObjectResponse)
+    def skip_inbox(item_id: str) -> dict[str, Any]:
+        path = workbench.workspace / ".researchinfra" / "inbox.yaml"
+        old_hash = workbench.path_hash(path)
+        item = workbench.inbox.skip(item_id)
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="inbox_item",
+            object_id=item_id,
+            operation="skip",
+            old_hash=old_hash,
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/sources", response_model=CollectionResponse)
+    def sources() -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.sources.list()]
+        return {"items": items, "total": len(items)}
+
+    @router.post("/sources", response_model=ObjectResponse, status_code=201)
+    def add_source(payload: SourceCreateRequest) -> dict[str, Any]:
+        registry_path = workbench.workspace / ".researchinfra" / "sources.yaml"
+        old_hash = workbench.path_hash(registry_path)
+        target = payload.target
+        parsed = urlparse(target)
+        if parsed.scheme not in {"http", "https"}:
+            path = workbench.paths.resolve(target, must_exist=True)
+            target = str(path)
+        source = workbench.sources.add(
+            target,
+            source_type=payload.source_type,
+            title=payload.title,
+            tags=payload.tags,
+        )
+        workbench.audit_path_mutation(
+            path=registry_path,
+            object_type="source",
+            object_id=source.id,
+            operation="create_or_update",
+            old_hash=old_hash,
+        )
+        return {"item": source.model_dump(mode="json")}
+
+    @router.get("/sources/{source_id}", response_model=ObjectResponse)
+    def source(source_id: str) -> dict[str, Any]:
+        return {"item": workbench.sources.get(source_id).model_dump(mode="json")}
+
+    @router.post("/sources/{source_id}/enrich", response_model=ObjectResponse)
+    def enrich_source(source_id: str) -> dict[str, Any]:
+        registry_path = workbench.workspace / ".researchinfra" / "sources.yaml"
+        old_hash = workbench.path_hash(registry_path)
+        item = SourceEnricher(workbench.workspace).enrich(source_id)
+        workbench.audit_path_mutation(
+            path=registry_path,
+            object_type="source",
+            object_id=source_id,
+            operation="enrich",
+            old_hash=old_hash,
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/sources/{source_id}/extract", response_model=ObjectResponse)
+    def extract_source(source_id: str, force: bool = False) -> dict[str, Any]:
+        item = DocumentExtractor(workbench.workspace).extract(source_id, force=force)
+        metadata_path = workbench.paths.resolve(item.metadata_path, must_exist=True)
+        workbench.audit_path_mutation(
+            path=metadata_path,
+            object_type="document",
+            object_id=item.id,
+            operation="extract",
+            old_hash=None,
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/documents", response_model=CollectionResponse)
+    def documents() -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.documents.list()]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/documents/{document_id}", response_model=ObjectResponse)
+    def document(document_id: str) -> dict[str, Any]:
+        return {"item": workbench.documents.get(document_id).model_dump(mode="json")}
+
+    @router.get("/documents/{document_id}/text", response_model=ObjectResponse)
+    def document_text(document_id: str) -> dict[str, Any]:
+        item = workbench.documents.get(document_id)
+        return {"item": {"document_id": item.id, "text": workbench.documents.read_text(item)}}
+
+    @router.get("/documents/{document_id}/chunks", response_model=CollectionResponse)
+    def document_chunks(document_id: str) -> dict[str, Any]:
+        chunks = [
+            item.model_dump(mode="json") for item in workbench.documents.get(document_id).chunks
+        ]
+        return {"items": chunks, "total": len(chunks)}
+
+    @router.get("/documents/{document_id}/file")
+    def document_file(document_id: str) -> FileResponse:
+        document_item = workbench.documents.get(document_id)
+        source_item = workbench.sources.get(document_item.source_id)
+        if source_item.local is None:
+            raise FileNotFoundError("This document has no workspace-local source file.")
+        path = workbench.paths.resolve(source_item.local.path, must_exist=True)
+        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return FileResponse(path, media_type=media_type, filename=path.name)
+
+    @router.get("/evidence", response_model=CollectionResponse)
+    def evidence(
+        source_id: str | None = None,
+        document_id: str | None = None,
+        project_id: str | None = None,
+        tag: str | None = None,
+    ) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.evidence.list(
+                source_id=source_id,
+                document_id=document_id,
+                project_id=project_id,
+                tag=tag,
+            )
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post("/evidence", response_model=ObjectResponse, status_code=201)
+    def create_evidence(payload: EvidenceCreateRequest) -> dict[str, Any]:
+        item = workbench.evidence.create(**payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/readings", response_model=CollectionResponse)
+    def readings() -> dict[str, Any]:
+        items = workbench.list_readings()
+        return {"items": items, "total": len(items)}
+
+    @router.get("/cards/papers", response_model=CollectionResponse)
+    def paper_cards() -> dict[str, Any]:
+        items = workbench.list_cards("paper")
+        return {"items": items, "total": len(items)}
+
+    @router.get("/cards/ideas", response_model=CollectionResponse)
+    def idea_cards() -> dict[str, Any]:
+        items = workbench.list_cards("idea")
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects", response_model=CollectionResponse)
+    def projects() -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.projects.list()]
+        return {"items": items, "total": len(items)}
+
+    @router.post("/projects", response_model=ProjectResponse, status_code=201)
+    def create_project(payload: ProjectCreateRequest) -> dict[str, Any]:
+        return {"item": workbench.create_project(**payload.model_dump())}
+
+    @router.get("/projects/{project_id}", response_model=ObjectResponse)
+    def project(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.project_detail(project_id)}
+
+    @router.patch("/projects/{project_id}", response_model=ProjectResponse)
+    def update_project(project_id: str, payload: ProjectUpdateRequest) -> dict[str, Any]:
+        return {"item": workbench.update_project(project_id, payload.changes())}
+
+    @router.post("/projects/{project_id}/papers/{paper_id}", response_model=ProjectResponse)
+    def link_paper(project_id: str, paper_id: str) -> dict[str, Any]:
+        project = workbench.projects.get(project_id)
+        path = workbench.projects.path_for(project) / "project.yaml"
+        old_hash = workbench.path_hash(path)
+        item = workbench.projects.add_paper(project_id, paper_id)
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="project",
+            object_id=item.id,
+            operation="link_paper",
+            old_hash=old_hash,
+        )
+        return {"item": item}
+
+    @router.post("/projects/{project_id}/readings/{reading_id}", response_model=ProjectResponse)
+    def link_reading(project_id: str, reading_id: str) -> dict[str, Any]:
+        project = workbench.projects.get(project_id)
+        path = workbench.projects.path_for(project) / "project.yaml"
+        old_hash = workbench.path_hash(path)
+        item = workbench.projects.add_reading(project_id, reading_id)
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="project",
+            object_id=item.id,
+            operation="link_reading",
+            old_hash=old_hash,
+        )
+        return {"item": item}
+
+    @router.get("/projects/{project_id}/experiments", response_model=CollectionResponse)
+    def experiments(project_id: str) -> dict[str, Any]:
+        items = workbench.list_experiments(project_id)
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects/{project_id}/experiments/{experiment_id}", response_model=ObjectResponse)
+    def experiment(project_id: str, experiment_id: str) -> dict[str, Any]:
+        item = next(
+            (
+                value
+                for value in workbench.list_experiments(project_id)
+                if value["id"] == experiment_id
+            ),
+            None,
+        )
+        if item is None:
+            raise FileNotFoundError(f"Experiment not found: {experiment_id}")
+        return {"item": item}
+
+    @router.post("/projects/{project_id}/experiments/plan", response_model=CollectionResponse)
+    def plan_experiment(project_id: str) -> dict[str, Any]:
+        project = workbench.projects.get(project_id)
+        project_path = workbench.projects.path_for(project) / "project.yaml"
+        old_hash = workbench.path_hash(project_path)
+        paths = workbench.experiments.plan(project_id)
+        items = [workbench.paths.relative(path) for path in paths]
+        workbench.audit_path_mutation(
+            path=project_path,
+            object_type="experiment",
+            object_id=workbench.projects.get(project_id).experiments[-1],
+            operation="plan",
+            old_hash=old_hash,
+        )
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects/{project_id}/runs", response_model=CollectionResponse)
+    def runs(project_id: str) -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.list_runs(project_id)]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects/{project_id}/runs/{run_id}", response_model=ObjectResponse)
+    def run(project_id: str, run_id: str) -> dict[str, Any]:
+        item = next(
+            (value for value in workbench.list_runs(project_id) if value.id == run_id), None
+        )
+        if item is None:
+            raise FileNotFoundError(f"Run not found: {run_id}")
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/runs", response_model=ObjectResponse, status_code=201)
+    def create_run(project_id: str, payload: RunCreateRequest) -> dict[str, Any]:
+        item = workbench.create_run(project_id, payload.experiment_id, payload.metrics)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/results", response_model=ObjectResponse)
+    def results(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.result_summary(project_id)}
+
+    @router.post("/projects/{project_id}/tables/from-runs", response_model=ObjectResponse)
+    def create_table(project_id: str) -> dict[str, Any]:
+        table, yaml_path, markdown_path = ResultRegistry(
+            workbench.workspace
+        ).create_table_from_runs(project_id)
+        workbench.audit_path_mutation(
+            path=yaml_path,
+            object_type="table",
+            object_id=table.id,
+            operation="create_from_runs",
+            old_hash=None,
+        )
+        return {
+            "item": {
+                **table.model_dump(mode="json"),
+                "registry_path": workbench.paths.relative(yaml_path),
+                "markdown_path": workbench.paths.relative(markdown_path),
+            }
+        }
+
+    @router.get("/projects/{project_id}/claims", response_model=CollectionResponse)
+    def claims(project_id: str) -> dict[str, Any]:
+        items = workbench.list_claims(project_id)
+        return {"items": items, "total": len(items)}
+
+    @router.post("/projects/{project_id}/claims", response_model=ObjectResponse, status_code=201)
+    def create_claim(project_id: str, payload: ClaimCreateRequest) -> dict[str, Any]:
+        item = workbench.create_claim(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.patch("/projects/{project_id}/claims/{claim_id}", response_model=ObjectResponse)
+    def update_claim(project_id: str, claim_id: str, payload: ClaimUpdateRequest) -> dict[str, Any]:
+        item = workbench.update_claim(claim_id, payload.changes())
+        workbench.run_claim_check(project_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/claims/{claim_id}/evidence",
+        response_model=ObjectResponse,
+    )
+    def attach_claim_evidence(
+        project_id: str,
+        claim_id: str,
+        payload: EvidenceAttachmentRequest,
+    ) -> dict[str, Any]:
+        item = workbench.attach_evidence(
+            claim_id,
+            kind=payload.kind,
+            reference=payload.reference,
+            relationship=payload.relationship,
+            note=payload.note,
+        )
+        check = workbench.run_claim_check(project_id)
+        return {"item": {"claim": item.model_dump(mode="json"), "check": check}}
+
+    @router.delete(
+        "/projects/{project_id}/claims/{claim_id}/evidence/{kind}/{reference}",
+        response_model=ObjectResponse,
+    )
+    def detach_claim_evidence(
+        project_id: str, claim_id: str, kind: str, reference: str
+    ) -> dict[str, Any]:
+        item = workbench.detach_evidence(claim_id, kind=kind, reference=reference)
+        check = workbench.run_claim_check(project_id)
+        return {"item": {"claim": item.model_dump(mode="json"), "check": check}}
+
+    @router.post("/projects/{project_id}/claims/check", response_model=ObjectResponse)
+    def check_claims(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.run_claim_check(project_id)}
+
+    @router.get("/projects/{project_id}/drafts", response_model=CollectionResponse)
+    def drafts(project_id: str) -> dict[str, Any]:
+        items = workbench.list_drafts(project_id)
+        return {"items": items, "total": len(items)}
+
+    @router.get("/drafts/file", response_model=ObjectResponse)
+    def draft_file(path: str) -> dict[str, Any]:
+        return {"item": workbench.files.read(path).__dict__}
+
+    @router.put("/drafts/file", response_model=ObjectResponse)
+    def save_draft(path: str, payload: DraftUpdateRequest) -> dict[str, Any]:
+        return {
+            "item": workbench.files.write(
+                path,
+                payload.content,
+                expected_hash=payload.expected_hash,
+            ).__dict__
+        }
+
+    @router.post("/projects/{project_id}/paper-check", response_model=ObjectResponse)
+    def paper_check(project_id: str, venue: str | None = None) -> dict[str, Any]:
+        warnings, path = SubmissionService(workbench.workspace).check(project_id, venue=venue)
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="paper_check",
+            object_id=project_id,
+            operation="check",
+            old_hash=None,
+        )
+        return {
+            "item": {
+                "warnings": warnings,
+                "report_path": workbench.paths.relative(path),
+            }
+        }
+
+    @router.post("/projects/{project_id}/paper/init", response_model=ObjectResponse)
+    def init_paper(project_id: str, payload: PaperInitRequest) -> dict[str, Any]:
+        tex_path, metadata_path = SubmissionService(workbench.workspace).init(
+            project_id, venue=payload.venue
+        )
+        workbench.audit_path_mutation(
+            path=metadata_path,
+            object_type="paper",
+            object_id=project_id,
+            operation="initialize",
+            old_hash=None,
+        )
+        return {
+            "item": {
+                "tex_path": workbench.paths.relative(tex_path),
+                "metadata_path": workbench.paths.relative(metadata_path),
+            }
+        }
+
+    @router.get("/projects/{project_id}/paper-check/report", response_model=ObjectResponse)
+    def paper_check_report(project_id: str, venue: str | None = None) -> dict[str, Any]:
+        project = workbench.projects.get(project_id)
+        selected_venue = venue or project.target_venue or "arxiv"
+        path = workbench.projects.path_for(project) / "paper" / selected_venue / "check_report.md"
+        if not path.is_file():
+            raise FileNotFoundError("Paper check report has not been created yet.")
+        return {
+            "item": {
+                "content": path.read_text(encoding="utf-8"),
+                "relative_path": workbench.paths.relative(path),
+            }
+        }
+
+    @router.post("/projects/{project_id}/paper-package", response_model=ObjectResponse)
+    def package_paper(project_id: str, payload: PaperPackageRequest) -> dict[str, Any]:
+        if not payload.confirmed:
+            raise WorkflowError("Submission packaging requires explicit confirmation.")
+        package_dir, zip_path = SubmissionService(workbench.workspace).package(
+            project_id,
+            venue=payload.venue,
+            anonymous=payload.phase == "anonymous",
+            camera_ready=payload.phase == "camera-ready",
+            arxiv=payload.phase == "arxiv",
+        )
+        metadata_path = package_dir / "package.yaml"
+        workbench.audit_path_mutation(
+            path=metadata_path,
+            object_type="submission_package",
+            object_id=project_id,
+            operation="package",
+            old_hash=None,
+        )
+        return {
+            "item": {
+                "package_path": workbench.paths.relative(package_dir),
+                "zip_path": workbench.paths.relative(zip_path),
+                "phase": payload.phase,
+            }
+        }
+
+    @router.get("/agents", response_model=CollectionResponse)
+    def agents() -> dict[str, Any]:
+        items = workbench.list_agent_tasks()
+        return {"items": items, "total": len(items)}
+
+    @router.post("/projects/{project_id}/agents", response_model=ObjectResponse, status_code=201)
+    def create_agent_task(project_id: str, payload: AgentTaskCreateRequest) -> dict[str, Any]:
+        task, path = AgentTaskService(workbench.workspace).create(
+            project_id=project_id,
+            task_type=payload.task_type,
+            title=payload.title,
+        )
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="agent_task",
+            object_id=task.id,
+            operation="create",
+            old_hash=None,
+        )
+        return {
+            "item": {
+                **task.model_dump(mode="json"),
+                "relative_path": workbench.paths.relative(path),
+            }
+        }
+
+    @router.post("/projects/{project_id}/agents/{task_id}/run", response_model=ObjectResponse)
+    def run_agent_task(
+        project_id: str,
+        task_id: str,
+        payload: AgentRunRequest,
+    ) -> dict[str, Any]:
+        if payload.backend == "shell" and not payload.dry_run and not payload.confirmed:
+            raise WorkflowError("Shell execution requires explicit confirmation.")
+        result, path = AgentTaskService(workbench.workspace).run(
+            project_id=project_id,
+            task_id=task_id,
+            backend=payload.backend,
+            dry_run=payload.dry_run,
+            yes=payload.confirmed,
+        )
+        if path is not None:
+            workbench.audit_path_mutation(
+                path=path,
+                object_type="agent_result",
+                object_id=task_id,
+                operation="run" if not payload.dry_run else "render",
+                old_hash=None,
+            )
+        return {
+            "item": {
+                **result,
+                "result_path": workbench.paths.relative(path) if path else None,
+            }
+        }
+
+    @router.get("/evidence-graph", response_model=EvidenceGraphResponse)
+    def evidence_graph(project_id: str | None = None) -> dict[str, Any]:
+        return workbench.evidence_graph(project_id=project_id)
+
+    @router.get("/settings", response_model=ObjectResponse)
+    def settings() -> dict[str, Any]:
+        return {"item": workbench.settings()}
+
+    return router
+
+
+async def _watch_workspace(workbench: ResearchWorkbench, stop_event: asyncio.Event) -> None:
+    try:
+        async for changes in awatch(workbench.workspace, stop_event=stop_event, debounce=500):
+            meaningful = False
+            for _change, raw_path in changes:
+                path = Path(raw_path)
+                try:
+                    relative = path.resolve(strict=False).relative_to(workbench.workspace)
+                except ValueError:
+                    continue
+                if ".researchinfra" in relative.parts and (
+                    "cache" in relative.parts or relative.name == "audit.jsonl"
+                ):
+                    continue
+                meaningful = True
+                break
+            if meaningful:
+                await asyncio.to_thread(workbench.index.rebuild)
+    except asyncio.CancelledError:
+        return
+
+
+def _install_error_handlers(app: FastAPI, workbench: ResearchWorkbench) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        return _error_response(
+            422,
+            "invalid_request",
+            "The request did not match the API contract.",
+            {"errors": exc.errors()},
+        )
+
+    @app.exception_handler(EditConflictError)
+    async def edit_conflict(_request: Request, exc: EditConflictError) -> JSONResponse:
+        return _error_response(409, "edit_conflict", str(exc))
+
+    @app.exception_handler(UnsafeWorkspacePathError)
+    @app.exception_handler(UnsupportedEditableFileError)
+    async def unsafe_path(_request: Request, exc: Exception) -> JSONResponse:
+        return _error_response(400, "unsafe_workspace_path", str(exc))
+
+    @app.exception_handler(FileNotFoundError)
+    @app.exception_handler(DocumentNotFoundError)
+    @app.exception_handler(SourceNotFoundError)
+    @app.exception_handler(InboxItemNotFoundError)
+    async def not_found(_request: Request, exc: Exception) -> JSONResponse:
+        return _error_response(404, "not_found", _safe_message(exc, workbench))
+
+    @app.exception_handler(WorkspaceDataError)
+    async def malformed_workspace(_request: Request, exc: WorkspaceDataError) -> JSONResponse:
+        return _error_response(422, "malformed_workspace_file", _safe_message(exc, workbench))
+
+    @app.exception_handler(EvidenceStoreError)
+    @app.exception_handler(WorkflowError)
+    @app.exception_handler(RuntimeError)
+    @app.exception_handler(ValueError)
+    async def domain_error(_request: Request, exc: Exception) -> JSONResponse:
+        return _error_response(400, "invalid_operation", _safe_message(exc, workbench))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return _error_response(exc.status_code, "http_error", str(exc.detail))
+
+
+def _safe_message(exc: Exception, workbench: ResearchWorkbench) -> str:
+    message = str(exc).replace(str(workbench.workspace), "<workspace>")
+    return redact_sensitive_text(message)
+
+
+def _error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> JSONResponse:
+    body = ApiErrorResponse(error={"code": code, "message": message, "details": details or {}})
+    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve ``index.html`` for client-side routes while preserving asset 404s."""
+
+    async def get_response(self, path: str, scope: dict[str, Any]) -> Response:
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or Path(path).suffix:
+                raise
+            return await super().get_response("index.html", scope)
+        if response.status_code != 404 or Path(path).suffix:
+            return response
+        return await super().get_response("index.html", scope)

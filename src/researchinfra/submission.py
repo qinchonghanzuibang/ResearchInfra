@@ -11,7 +11,7 @@ from textwrap import dedent
 
 from researchinfra.claims import ClaimService
 from researchinfra.workflows import VENUES, ProjectService, WorkflowError
-from researchinfra.workspace_files import read_yaml_mapping, write_yaml
+from researchinfra.workspace_files import atomic_write_text, read_yaml_mapping, write_yaml
 
 
 class SubmissionError(WorkflowError):
@@ -36,7 +36,7 @@ class SubmissionService:
         tex_path = paper_dir / "main.tex"
         metadata_path = paper_dir / "metadata.yaml"
         if not tex_path.exists():
-            tex_path.write_text(_template_tex(project.title, venue) + "\n", encoding="utf-8")
+            atomic_write_text(tex_path, _template_tex(project.title, venue) + "\n")
         _write_yaml(
             metadata_path,
             {
@@ -91,7 +91,9 @@ class SubmissionService:
 
         report_path = paper_dir / "check_report.md"
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(_render_check_report(project.id, selected_venue, warnings) + "\n")
+        atomic_write_text(
+            report_path, _render_check_report(project.id, selected_venue, warnings) + "\n"
+        )
         return warnings, report_path
 
     def build(self, project_id: str, *, venue: str | None = None) -> tuple[int, Path]:
@@ -128,9 +130,9 @@ class SubmissionService:
             check=False,
         )
         log_path = paper_dir / "build.log"
-        log_path.write_text(
+        atomic_write_text(
+            log_path,
             f"$ {' '.join(command)}\n\nSTDOUT:\n{completed.stdout}\n\nSTDERR:\n{completed.stderr}",
-            encoding="utf-8",
         )
         return completed.returncode, log_path
 
@@ -181,7 +183,7 @@ class SubmissionService:
             ],
         }
         _write_yaml(package_dir / "package.yaml", metadata)
-        (package_dir / "PACKAGE.md").write_text(_render_package_report(metadata) + "\n", "utf-8")
+        atomic_write_text(package_dir / "PACKAGE.md", _render_package_report(metadata) + "\n")
         zip_path = package_dir.with_suffix(".zip")
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(package_dir.iterdir()):

@@ -5,9 +5,9 @@ managing the full lifecycle of AI research in a local, file-first workspace.
 
 It is designed for researchers and AI agents to work over the same durable
 project state: papers, ideas, projects, experiments, baselines, runs, claims,
-drafts, submissions, skills, and agent tasks. The v1 foundation is deliberately
-not a web UI, SaaS product, paper summarizer, prompt collection, or fake
-experiment tracker. It is a clean substrate for serious research infrastructure.
+drafts, submissions, skills, and agent tasks. The local ResearchInfra Workbench
+makes that state usable in a browser without turning it into a SaaS product, a
+chatbot dashboard, or a second source of truth.
 
 ## Principles
 
@@ -24,6 +24,12 @@ experiment tracker. It is a clean substrate for serious research infrastructure.
 
 ## What v1 Provides
 
+- `researchinfra ui --workspace PATH` for the local React/FastAPI Workbench,
+  including dashboard, inbox, library, projects, claims, evidence graph, agents,
+  search, settings, and safe draft editing.
+- Durable exact-quote evidence spans under `memory/evidence/`, conservative
+  claim relationships, and a rebuildable SQLite/FTS search index under the
+  ignored `.researchinfra/cache/` directory.
 - `researchinfra init <workspace>` to create a local workspace.
 - Source registry commands for adding, listing, and inspecting local files and URLs.
 - Feed and inbox commands for discovering sources before promotion.
@@ -65,52 +71,31 @@ experiment tracker. It is a clean substrate for serious research infrastructure.
 
 ## Quickstart
 
-ResearchInfra requires Python 3.10 or newer; Python 3.12 is recommended.
-Choose one of the following environment setup options for each checkout.
-
-### uv (recommended)
-
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if it is
-not already available. On macOS or Linux, its official installer is:
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-Open a new shell if `uv` is not immediately found, then create the environment
-and install the development dependencies:
-
-```bash
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install -e ".[dev]"
-```
-
-### Conda
-
-Install [Miniforge](https://conda-forge.org/download/) (or another Conda
-distribution) if `conda` is not available. Then create the included Conda
-environment, which installs ResearchInfra and its development dependencies:
+ResearchInfra requires Python 3.10 or newer; Python 3.12 is recommended. The
+canonical maintainer setup uses the included Conda environment, which also owns
+the Node.js and uv toolchains used by the Workbench:
 
 ```bash
 conda env create -f environment.yml
 conda activate researchinfra
+uv pip install --python "$CONDA_PREFIX/bin/python" -e ".[dev,ui]"
+npm --prefix web install
 ```
 
-`mamba env create -f environment.yml` is a compatible, faster alternative when
-mamba is installed.
-
-### pip and venv
+For an existing checkout environment:
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
+conda env update -n researchinfra -f environment.yml --prune
+conda activate researchinfra
+uv pip install --python "$CONDA_PREFIX/bin/python" -e ".[dev,ui]"
+npm --prefix web install
 ```
 
-After activating one of the environments above, initialize a workspace and run
-the CLI:
+Do not run these maintainer commands in Conda `base`. ResearchInfra remains a
+standards-compliant Python package that pip or uv can install in other isolated
+environments, but no project `.venv` is required or recommended here.
+
+After activating `researchinfra`, initialize a workspace and run the CLI:
 
 ```bash
 researchinfra --help
@@ -202,6 +187,16 @@ researchinfra agent run task-writing-0001 --project project-evidence-loop \
 The demo records a smoke-check workflow artifact, not a scientific result. See
 [examples/v1-loop](examples/v1-loop) for the complete source-to-agent sequence.
 
+Open the checked-in demo directly in the local Workbench—no API key is needed:
+
+```bash
+researchinfra ui --workspace examples/v1-loop
+```
+
+The server binds to `127.0.0.1` by default. The UI and API read the canonical
+workspace files; SQLite is only a disposable search index. See
+[docs/ui.md](docs/ui.md) for the evidence workflow and security model.
+
 ## Architecture
 
 ResearchInfra separates durable research state from execution.
@@ -236,14 +231,15 @@ scientific results.
 
 ## Development
 
-See [docs/development.md](docs/development.md) for complete setup instructions
-for `pip`/`venv`, `uv`, and `conda`.
+See [docs/development.md](docs/development.md) for the Conda-first maintainer
+workflow and frontend commands.
 
 ```bash
-python -m pip install -e ".[dev]"
+conda activate researchinfra
+uv pip install --python "$CONDA_PREFIX/bin/python" -e ".[dev,ui]"
+npm --prefix web install
 python -m pytest
-python -m ruff check .
-python -m ruff format .
+npm --prefix web run test -- --run
 ```
 
 Common commands are also available through `make`:
@@ -255,11 +251,13 @@ make lint
 make format
 ```
 
-The package keeps dependencies small:
+The Python package keeps its core dependencies small; the `ui` extra adds the
+local server and watcher:
 
 - `pydantic` for typed schemas and validation.
 - `pypdf` for lightweight local PDF text extraction.
 - `PyYAML` for human-readable workspace configuration.
+- `FastAPI`, `Uvicorn`, and `watchfiles` for the optional local Workbench.
 - `pytest` and `ruff` as optional development dependencies.
 
 ## Roadmap
