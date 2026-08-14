@@ -11,6 +11,10 @@ No unreleased changes yet.
 
 ## 0.2.0 - 2026-08-14
 
+- Prevent workspace watcher teardown failures when migration cleanup removes a
+  transient file during index fingerprinting.
+- Enforce Conventional Commit compatible PR titles so future squash-merge
+  subjects remain release-safe.
 - Add a typed extension SDK with an independently versioned 1.0 plugin API,
   installed entry-point discovery, compatibility and failure isolation, separate
   non-secret configuration scopes, CLI/Workbench management, and deterministic

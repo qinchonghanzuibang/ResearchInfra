@@ -219,8 +219,17 @@ class WorkspaceIndex:
     def workspace_fingerprint(self) -> str:
         digest = hashlib.sha256()
         for path in self._canonical_files():
-            stat = path.stat()
-            digest.update(str(path.relative_to(self.workspace)).encode("utf-8"))
+            relative = str(path.relative_to(self.workspace))
+            try:
+                stat = path.stat()
+            except OSError:
+                # Workspace edits and migration cleanup can remove a file after
+                # enumeration. Keep a sentinel so this scan cannot look fresh
+                # against the stable post-removal workspace state.
+                digest.update(relative.encode("utf-8"))
+                digest.update(b"<missing>")
+                continue
+            digest.update(relative.encode("utf-8"))
             digest.update(str(stat.st_mtime_ns).encode("ascii"))
             digest.update(str(stat.st_size).encode("ascii"))
         return digest.hexdigest()

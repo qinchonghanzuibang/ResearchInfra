@@ -82,6 +82,26 @@ npm --prefix web run test:e2e:visual
 python -m build
 ```
 
+## Pull requests and squash merges
+
+PR titles must be valid Conventional Commit subjects and are checked in CI. Codex
+and other automated contributors must set the title explicitly rather than relying
+on a generated summary:
+
+```bash
+gh pr create --title "fix(release): finalize v0.2.0 validation"
+```
+
+When squash-merging, preserve that convention with an explicit subject:
+
+```bash
+gh pr merge NUMBER --squash --delete-branch \
+  --subject "fix(release): finalize v0.2.0 validation"
+```
+
+Do not rewrite published `main` history solely to repair an older subject; enforce
+the policy for every subsequent PR and squash merge.
+
 The backend tests cover API behavior, path containment, atomic writes,
 optimistic conflicts, redaction, index refresh, and packaged SPA routing. The
 Vitest suite uses mocked API responses for the shell, launcher, onboarding,

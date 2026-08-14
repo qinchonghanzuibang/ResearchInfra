@@ -76,8 +76,9 @@ durable runtime records live under the project-local `agents/` tree.
 
 Result commands refresh `results/metrics.yaml`,
 `results/result_bundle.yaml`, and `results/summary.md` from run records.
-Tables live under `tables/`; figure registry placeholders live under
-`figures/`; claim checks write `claims/claim_report.md` and
+Tables live under `tables/`; both generated provenance-bearing figures and
+researcher-supplied figure registry entries live under `figures/`; claim checks
+write `claims/claim_report.md` and
 `claims/claim_evidence.yaml`. Paper commands write venue-local LaTeX files under
 `paper/<venue>/` and package outputs under `submissions/<venue>/<phase>/`.
 Agent execution appends attempt, event, bounded log, verification, patch,
