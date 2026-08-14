@@ -380,6 +380,150 @@ class ImportBatch(ResearchInfraModel):
     failed_count: int = 0
 
 
+RetrievalMode = Literal["keyword", "semantic", "hybrid"]
+
+
+class RetrievalUnit(ResearchInfraModel):
+    """One rebuildable search unit with navigation-grade provenance."""
+
+    id: str = Field(..., min_length=1)
+    object_id: str = Field(..., min_length=1)
+    object_type: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1)
+    relative_path: str = Field(..., min_length=1)
+    project_ids: list[str] = Field(default_factory=list)
+    source_id: str | None = None
+    document_id: str | None = None
+    chunk_id: str | None = None
+    start_char: int | None = Field(default=None, ge=0)
+    end_char: int | None = Field(default=None, ge=0)
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = Field(default=None, ge=0)
+    tags: list[str] = Field(default_factory=list)
+    content_hash: str = Field(..., min_length=64, max_length=64)
+
+
+class RetrievalHit(ResearchInfraModel):
+    """Ranked retrieval result with exact provenance and debuggable ranks."""
+
+    unit_id: str
+    object_id: str
+    object_type: str
+    title: str
+    excerpt: str
+    relative_path: str
+    navigation_target: str
+    project_ids: list[str] = Field(default_factory=list)
+    source_id: str | None = None
+    document_id: str | None = None
+    chunk_id: str | None = None
+    start_char: int | None = None
+    end_char: int | None = None
+    tags: list[str] = Field(default_factory=list)
+    lexical_rank: int | None = None
+    semantic_rank: int | None = None
+    combined_rank: int | None = None
+    score: float = 0.0
+
+
+class AssistantCitation(ResearchInfraModel):
+    """Validated citation to a unit present in the assistant retrieval context."""
+
+    unit_id: str
+    object_id: str
+    object_type: str
+    excerpt: str
+    navigation_target: str
+    source_id: str | None = None
+    document_id: str | None = None
+
+
+class GroundedAssistantAnswer(ResearchInfraModel):
+    """Research answer whose factual content is restricted to retrieved units."""
+
+    answer: str
+    citations: list[AssistantCitation] = Field(default_factory=list)
+    uncertainty: str | None = None
+    insufficient_evidence: bool = False
+    retrieval_mode: RetrievalMode = "keyword"
+    project_id: str | None = None
+    provider: str | None = None
+
+
+EvidenceSuggestionLabel = Literal[
+    "potentially_supporting", "potentially_contradictory", "related_unclear"
+]
+
+
+class EvidenceSuggestion(ResearchInfraModel):
+    """Non-canonical candidate evidence returned for explicit human review."""
+
+    hit: RetrievalHit
+    suggestion: EvidenceSuggestionLabel = "related_unclear"
+    rationale: str
+    model_generated: bool = False
+
+
+CandidateClaimType = Literal[
+    "qualitative",
+    "quantitative",
+    "comparative",
+    "causal",
+    "novelty",
+    "robustness",
+    "ood",
+    "ablation",
+    "limitation",
+]
+
+
+class CandidateClaim(ResearchInfraModel):
+    """A model/heuristic suggestion that is not canonical until accepted."""
+
+    id: str
+    project_id: str
+    source_draft: str
+    start_char: int = Field(ge=0)
+    end_char: int = Field(ge=0)
+    original_text: str
+    candidate_text: str
+    claim_type: CandidateClaimType = "qualitative"
+    extraction_model: str
+    extracted_at: datetime = Field(default_factory=utc_now)
+
+
+class NumericConsistencyResult(ResearchInfraModel):
+    """Conservative comparison of a numeric claim with structured evidence."""
+
+    status: Literal["match", "mismatch", "ambiguous", "missing"]
+    message: str
+    claim_value: float | None = None
+    evidence_value: float | None = None
+    claim_unit: str | None = None
+    evidence_unit: str | None = None
+    evidence_id: str | None = None
+
+
+class LiteratureComparisonCell(ResearchInfraModel):
+    """One evidence-cited comparison cell or an explicit insufficiency marker."""
+
+    value: str = "Insufficient evidence"
+    citations: list[AssistantCitation] = Field(default_factory=list)
+    insufficient_evidence: bool = True
+
+
+class LiteratureComparison(ResearchInfraModel):
+    """Evidence-cited comparison over selected workspace documents."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    document_ids: list[str]
+    project_id: str | None = None
+    fields: list[str]
+    matrix: dict[str, dict[str, LiteratureComparisonCell]]
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 MetricValue = int | float | str | bool | None
 
 

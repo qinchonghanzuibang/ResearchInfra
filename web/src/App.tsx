@@ -12,6 +12,7 @@ import {
   GitGraph,
   Inbox,
   Library,
+  MessageSquareText,
   Moon,
   PanelLeftClose,
   Search,
@@ -30,6 +31,7 @@ import { HomePage } from "./pages/HomePage"
 import { ImportPage } from "./pages/ImportPage"
 import { InboxPage } from "./pages/InboxPage"
 import { ProjectsPage } from "./pages/ProjectsPage"
+import { ResearchAssistantPage } from "./pages/ResearchAssistantPage"
 import { SearchPage } from "./pages/SearchPage"
 import { SettingsPage } from "./pages/SettingsPage"
 import { WorkspaceLauncher } from "./pages/WorkspaceLauncher"
@@ -46,6 +48,7 @@ const navigation = [
   { label: "Library", to: "/library", icon: Library },
   { label: "Projects", to: "/projects", icon: FolderKanban },
   { label: "Evidence Graph", to: "/graph", icon: GitGraph },
+  { label: "Research Assistant", to: "/assistant", icon: MessageSquareText },
   { label: "Agents", to: "/agents", icon: Bot },
   { label: "Settings", to: "/settings", icon: Settings },
 ]
@@ -190,6 +193,7 @@ export default function App() {
               <Route path="/projects" element={<ProjectsPage />} />
               <Route path="/projects/:projectId" element={<ProjectPage />} />
               <Route path="/graph" element={<EvidenceGraphPage />} />
+              <Route path="/assistant" element={<ResearchAssistantPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/search" element={<SearchPage />} />

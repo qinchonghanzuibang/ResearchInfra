@@ -28,8 +28,12 @@ authentication, and provider-specific assumptions.
 9. **The versioned FastAPI layer** under `researchinfra.web` exposes those
    services to the bundled React application. It accepts only a validated
    workspace root and workspace-relative file references.
-10. **The SQLite index** under `.researchinfra/cache/` is derived from canonical
+10. **The SQLite indexes** under `.researchinfra/cache/` are derived from canonical
     files, disposable, and rebuilt at startup or after external file changes.
+    Retrieval units keep object, project, source, document, chunk, offset, and
+    relative-path provenance. FTS5 provides lexical ranking; provider-scoped
+    embeddings add semantic ranking; hybrid search uses Reciprocal Rank Fusion
+    rather than mixing incomparable raw scores.
 11. **Application preferences** use `platformdirs` for launcher recents and
     onboarding display state. They are local product preferences, not research
     evidence and not repository files.
@@ -51,6 +55,15 @@ An external edit therefore returns HTTP 409 instead of being overwritten.
 Saved document selections are exact-quote records in `memory/evidence/`; claim
 links reference their stable IDs and never become “supported” merely by being
 attached.
+
+The Semantic Evidence Engine rebuilds `.researchinfra/cache/retrieval.sqlite3`
+from canonical sources, document chunks, evidence, research cards, projects,
+claims, drafts, and textual result artifacts. Embedding rows include provider,
+model, dimensions, content hash, and timestamp. Missing or stale embeddings
+never disable keyword search. Assistant generation receives retrieved units,
+must return structured citation IDs, and is rejected if it cites an ID outside
+that retrieval context. Conversation context helps retrieval but is never
+treated as evidence.
 
 ## Import data flow
 

@@ -1,5 +1,6 @@
 export type Collection<T> = { items: T[]; total: number }
 export type ObjectResponse<T> = { item: T }
+export type RetrievalMode = "keyword" | "semantic" | "hybrid"
 
 export type Workspace = {
   name: string
@@ -153,6 +154,92 @@ export type DraftFile = {
   format: string
   content_hash: string
   modified_at: string
+}
+
+export type RetrievalHit = {
+  unit_id: string
+  object_id: string
+  object_type: string
+  title: string
+  excerpt: string
+  relative_path: string
+  navigation_target: string
+  project_ids: string[]
+  source_id?: string
+  document_id?: string
+  chunk_id?: string
+  start_char?: number
+  end_char?: number
+  tags: string[]
+  lexical_rank?: number
+  semantic_rank?: number
+  combined_rank?: number
+  score: number
+}
+
+export type SearchResults = {
+  query: string
+  requested_mode: RetrievalMode
+  effective_mode: RetrievalMode
+  items: RetrievalHit[]
+  total: number
+  warnings: string[]
+  semantic_available: boolean
+}
+
+export type AssistantCitation = {
+  unit_id: string
+  object_id: string
+  object_type: string
+  excerpt: string
+  navigation_target: string
+  source_id?: string
+  document_id?: string
+}
+
+export type GroundedAssistantAnswer = {
+  answer: string
+  citations: AssistantCitation[]
+  uncertainty?: string
+  insufficient_evidence: boolean
+  retrieval_mode: RetrievalMode
+  project_id?: string
+  provider?: string
+}
+
+export type EvidenceSuggestion = {
+  hit: RetrievalHit
+  suggestion: "potentially_supporting" | "potentially_contradictory" | "related_unclear"
+  rationale: string
+  model_generated: boolean
+}
+
+export type CandidateClaim = {
+  id: string
+  project_id: string
+  source_draft: string
+  start_char: number
+  end_char: number
+  original_text: string
+  candidate_text: string
+  claim_type: string
+  extraction_model: string
+  extracted_at: string
+}
+
+export type LiteratureComparisonCell = {
+  value: string
+  citations: AssistantCitation[]
+  insufficient_evidence: boolean
+}
+
+export type LiteratureComparison = {
+  id: string
+  document_ids: string[]
+  project_id?: string
+  fields: string[]
+  matrix: Record<string, Record<string, LiteratureComparisonCell>>
+  created_at: string
 }
 
 export type Dashboard = {

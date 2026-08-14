@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   frontend:
@@ -63,13 +68,51 @@ jobs:
       - run: npm --prefix web run build
       - name: Install Chromium and Linux dependencies
         run: PLAYWRIGHT_BROWSERS_PATH=.playwright npm --prefix web exec playwright install --with-deps chromium
-      - name: Run real-browser workflows, visual matrix, and axe checks
-        run: npm --prefix web run test:e2e
+      - name: Run functional real-browser workflows and axe checks
+        run: npm --prefix web run test:e2e -- --project=chromium
       - name: Upload Playwright failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-failure-artifacts
+          path: |
+            web/playwright-report
+            web/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  visual:
+    name: Changed-surface visual and accessibility QA
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v4
+        with:
+          path: .playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('web/package-lock.json') }}
+      - run: npm --prefix web ci
+      - run: python -m pip install -e ".[ui]"
+      - run: npm --prefix web run build
+      - name: Install Chromium and Linux dependencies
+        run: PLAYWRIGHT_BROWSERS_PATH=.playwright npm --prefix web exec playwright install --with-deps chromium
+      - name: Run changed-surface visual and accessibility matrix
+        run: npm --prefix web run test:e2e:visual
+      - name: Upload visual failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-failure-artifacts
           path: |
             web/playwright-report
             web/test-results
@@ -215,8 +258,19 @@ jobs:
           assert batch["items"][0]["document_id"]
           with urllib.request.urlopen(f"{base}/api/v1/sources") as response:
               assert json.load(response)["total"] == 1
+          with urllib.request.urlopen(f"{base}/api/v1/semantic/status") as response:
+              semantic = json.load(response)["item"]
+          assert semantic["semantic_state"] == "unavailable", semantic
+          with urllib.request.urlopen(
+              f"{base}/api/v1/search?q=packaged&mode=hybrid"
+          ) as response:
+              search = json.load(response)
+          assert search["requested_mode"] == "hybrid", search
+          assert search["effective_mode"] == "keyword", search
           with urllib.request.urlopen(
               f"{base}/library?type=documents&id={batch['items'][0]['document_id']}"
           ) as response:
+              assert b'<div id="root"></div>' in response.read()
+          with urllib.request.urlopen(f"{base}/assistant") as response:
               assert b'<div id="root"></div>' in response.read()
           PY

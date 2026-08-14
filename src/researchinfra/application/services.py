@@ -20,7 +20,9 @@ from researchinfra.imports import ImportService
 from researchinfra.indexing import WorkspaceIndex
 from researchinfra.model_registry import ModelRegistry
 from researchinfra.results import ResultRegistry
+from researchinfra.retrieval import SemanticEvidenceEngine, check_numeric_consistency
 from researchinfra.schemas import (
+    CandidateClaim,
     Claim,
     EvidenceLink,
     FigureRecord,
@@ -56,6 +58,7 @@ class ResearchWorkbench:
         self.claims = ClaimStore(self.workspace, self.audit)
         self.evidence = EvidenceStore(self.workspace, self.audit)
         self.index = WorkspaceIndex(self.workspace)
+        self.semantic = SemanticEvidenceEngine(self.workspace)
         self.imports = ImportService(self.workspace)
         self.watcher_running = False
 
@@ -196,6 +199,7 @@ class ResearchWorkbench:
         return {
             "warnings": warnings,
             "index": self.index.status(),
+            "semantic_index": self.semantic.status(),
             "watcher": {"running": self.watcher_running},
             "latex": {
                 "latexmk": bool(shutil.which("latexmk")),
@@ -520,6 +524,68 @@ class ResearchWorkbench:
             self.update_project(project.id, {"claims": [*project.claims, claim.id]})
         self.run_claim_check(project.id)
         return claim
+
+    def accept_candidate_claim(self, candidate: CandidateClaim) -> Claim:
+        """Validate draft provenance, then create one explicitly accepted canonical claim."""
+
+        self.semantic.validate_candidate(candidate)
+        return self.create_claim(candidate.project_id, text=candidate.candidate_text)
+
+    def numeric_claim_check(
+        self,
+        claim_text: str,
+        structured_evidence: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Run the conservative structured numeric consistency check."""
+
+        return check_numeric_consistency(claim_text, structured_evidence).model_dump(mode="json")
+
+    def numeric_check_for_claim(self, project_id: str, claim_id: str) -> dict[str, Any]:
+        """Resolve linked run/table/metric values and compare an unambiguous claim number."""
+
+        self.projects.get(project_id)
+        claim = self.claims.get(claim_id)
+        summary = self.result_summary(project_id)
+        metrics = {str(item["id"]): item for item in summary["metrics"]}
+        tables = {str(item["id"]): item for item in summary["tables"]}
+        runs = {item.id: item for item in self.list_runs(project_id)}
+        structured: list[dict[str, Any]] = []
+        for link in claim.evidence:
+            if link.kind == "metric" and link.ref in metrics:
+                metric = metrics[link.ref]
+                if isinstance(metric.get("value"), (int, float)) and not isinstance(
+                    metric.get("value"), bool
+                ):
+                    structured.append(
+                        {
+                            "id": link.ref,
+                            "value": metric["value"],
+                            "unit": metric.get("unit"),
+                        }
+                    )
+            elif link.kind == "run" and link.ref in runs:
+                for name, value in runs[link.ref].metrics.items():
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        structured.append(
+                            {"id": f"{link.ref}:{name}", "value": value, "unit": None}
+                        )
+            elif link.kind == "table" and link.ref in tables:
+                for row_index, row in enumerate(tables[link.ref].get("rows", [])):
+                    for column, value in row.items():
+                        if isinstance(value, (int, float)) and not isinstance(value, bool):
+                            structured.append(
+                                {
+                                    "id": f"{link.ref}:{row_index}:{column}",
+                                    "value": value,
+                                    "unit": None,
+                                }
+                            )
+        result = check_numeric_consistency(claim.text, structured)
+        return {
+            **result.model_dump(mode="json"),
+            "structured_evidence": structured,
+            "needs_human_verification": result.status != "match",
+        }
 
     def update_claim(self, claim_id: str, changes: dict[str, Any]) -> Claim:
         editable = {"text", "status", "owner", "open_questions"}

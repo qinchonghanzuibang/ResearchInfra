@@ -134,6 +134,25 @@ Inspect chunks:
 researchinfra document chunks doc-... --workspace /tmp/ri-demo --limit 5
 ```
 
+## Retrieval and grounded questions
+
+The CLI uses the same disposable retrieval service as the Workbench:
+
+```bash
+researchinfra search "robustness evidence" --workspace /tmp/ri-demo --mode hybrid
+researchinfra search "dataset" --workspace /tmp/ri-demo --mode keyword --tag benchmark --json
+researchinfra semantic-index status --workspace /tmp/ri-demo
+researchinfra semantic-index rebuild --workspace /tmp/ri-demo --lexical-only
+researchinfra semantic-index rebuild --workspace /tmp/ri-demo
+researchinfra ask "What evidence supports the thesis?" \
+  --workspace /tmp/ri-demo --project project-demo --mode hybrid
+```
+
+Keyword search requires no model. Semantic rebuild requires a configured
+embedding default; OpenAI-compatible and Ollama embedding endpoints are
+supported. `ask` validates citations against retrieved workspace units and
+reports insufficient evidence instead of silently using outside facts.
+
 ## Feeds
 
 Add an arXiv feed:

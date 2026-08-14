@@ -16,7 +16,7 @@ class ModelRegistryError(RuntimeError):
     """Raised when model registry configuration is invalid."""
 
 
-MODEL_TASKS = ("reading", "writing", "reasoning", "cheap")
+MODEL_TASKS = ("reading", "writing", "reasoning", "cheap", "embedding")
 PROVIDER_KINDS: tuple[ProviderKind, ...] = (
     "openai-compatible",
     "litellm",

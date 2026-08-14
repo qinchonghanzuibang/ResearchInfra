@@ -37,13 +37,17 @@ from researchinfra.imports import (
 )
 from researchinfra.models.adapters import redact_sensitive_text
 from researchinfra.results import ResultRegistry
+from researchinfra.retrieval import RetrievalError
 from researchinfra.sources import SourceNotFoundError
 from researchinfra.submission import SubmissionService
 from researchinfra.web.api_models import (
     AgentRunRequest,
     AgentTaskCreateRequest,
     ApiErrorResponse,
+    AssistantAskRequest,
     BibliographyImportRequest,
+    CandidateClaimAcceptanceRequest,
+    CandidateClaimExtractionRequest,
     ClaimCreateRequest,
     ClaimUpdateRequest,
     CollectionResponse,
@@ -52,8 +56,12 @@ from researchinfra.web.api_models import (
     EvidenceAttachmentRequest,
     EvidenceCreateRequest,
     EvidenceGraphResponse,
+    EvidenceSuggestionRequest,
     HealthResponse,
     ImportCandidateUpdateRequest,
+    LiteratureComparisonRequest,
+    LiteratureComparisonSaveRequest,
+    NumericClaimCheckRequest,
     ObjectResponse,
     OnboardingUpdateRequest,
     PaperInitRequest,
@@ -334,18 +342,133 @@ def _api_router(workbench: WorkbenchSession) -> APIRouter:
 
     @router.get("/search", response_model=SearchResponse)
     def search(
-        q: str = Query(min_length=1),
+        q: str = Query(min_length=1, max_length=2_000),
+        mode: str = Query(default="keyword", pattern="^(keyword|semantic|hybrid)$"),
         object_type: str | None = None,
         project_id: str | None = None,
+        source_id: str | None = None,
+        author: str | None = None,
+        year: int | None = Query(default=None, ge=0),
+        tag: str | None = None,
         limit: int = Query(default=50, ge=1, le=200),
     ) -> dict[str, Any]:
-        items = workbench.index.search(
+        return workbench.semantic.search(
             q,
+            mode=mode,  # type: ignore[arg-type]
             object_type=object_type,
             project_id=project_id,
+            source_id=source_id,
+            author=author,
+            year=year,
+            tag=tag,
             limit=limit,
         )
-        return {"query": q, "items": items, "total": len(items)}
+
+    @router.get("/semantic/status", response_model=ObjectResponse)
+    def semantic_status() -> dict[str, Any]:
+        return {"item": workbench.semantic.status()}
+
+    @router.post("/semantic/rebuild/lexical", response_model=ObjectResponse)
+    def rebuild_semantic_lexical_index() -> dict[str, Any]:
+        return {"item": workbench.semantic.rebuild_lexical()}
+
+    @router.post("/semantic/rebuild", response_model=ObjectResponse)
+    def rebuild_semantic_index() -> dict[str, Any]:
+        return {"item": workbench.semantic.rebuild_semantic()}
+
+    @router.post("/assistant/ask", response_model=ObjectResponse)
+    def ask_assistant(payload: AssistantAskRequest) -> dict[str, Any]:
+        answer = workbench.semantic.ask(**payload.model_dump())
+        return {"item": answer.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/claims/evidence-suggestions",
+        response_model=CollectionResponse,
+    )
+    def evidence_suggestions(
+        project_id: str,
+        payload: EvidenceSuggestionRequest,
+    ) -> dict[str, Any]:
+        items = workbench.semantic.suggest_evidence(
+            payload.claim_text,
+            project_id=project_id,
+            limit=payload.limit,
+        )
+        return {
+            "items": [item.model_dump(mode="json") for item in items],
+            "total": len(items),
+        }
+
+    @router.post(
+        "/projects/{project_id}/claims/extract",
+        response_model=CollectionResponse,
+    )
+    def extract_candidate_claims(
+        project_id: str,
+        payload: CandidateClaimExtractionRequest,
+    ) -> dict[str, Any]:
+        items = workbench.semantic.extract_candidate_claims(
+            project_id=project_id,
+            relative_path=payload.relative_path,
+        )
+        return {
+            "items": [item.model_dump(mode="json") for item in items],
+            "total": len(items),
+        }
+
+    @router.post(
+        "/projects/{project_id}/claims/accept",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def accept_candidate_claim(
+        project_id: str,
+        payload: CandidateClaimAcceptanceRequest,
+    ) -> dict[str, Any]:
+        if payload.candidate.project_id != project_id:
+            raise RetrievalError("Candidate claim does not belong to this project.")
+        item = workbench.accept_candidate_claim(payload.candidate)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/claims/numeric-check", response_model=ObjectResponse)
+    def numeric_claim_check(payload: NumericClaimCheckRequest) -> dict[str, Any]:
+        return {
+            "item": workbench.numeric_claim_check(
+                payload.claim_text,
+                payload.structured_evidence,
+            )
+        }
+
+    @router.post(
+        "/projects/{project_id}/claims/{claim_id}/numeric-check",
+        response_model=ObjectResponse,
+    )
+    def numeric_project_claim_check(project_id: str, claim_id: str) -> dict[str, Any]:
+        return {"item": workbench.numeric_check_for_claim(project_id, claim_id)}
+
+    @router.post("/literature/compare", response_model=ObjectResponse)
+    def compare_literature(payload: LiteratureComparisonRequest) -> dict[str, Any]:
+        comparison = workbench.semantic.compare_literature(**payload.model_dump())
+        return {"item": comparison.model_dump(mode="json")}
+
+    @router.post("/literature/comparisons", response_model=ObjectResponse, status_code=201)
+    def save_literature_comparison(
+        payload: LiteratureComparisonSaveRequest,
+    ) -> dict[str, Any]:
+        path = workbench.semantic.save_comparison(payload.comparison)
+        workbench.audit_path_mutation(
+            path=path,
+            object_type="literature_comparison",
+            object_id=payload.comparison.id,
+            operation="create",
+            old_hash=None,
+        )
+        return {
+            "item": {
+                **payload.comparison.model_dump(mode="json"),
+                "relative_path": workbench.paths.relative(path),
+            }
+        }
 
     @router.get("/inbox", response_model=CollectionResponse)
     def inbox(status: str | None = None) -> dict[str, Any]:
@@ -886,6 +1009,7 @@ async def _watch_workspace(workbench: ResearchWorkbench, stop_event: asyncio.Eve
                 break
             if meaningful:
                 await asyncio.to_thread(workbench.index.rebuild)
+                await asyncio.to_thread(workbench.semantic.rebuild_lexical)
     except asyncio.CancelledError:
         return
 
@@ -951,6 +1075,7 @@ def _install_error_handlers(app: FastAPI, workbench: WorkbenchSession) -> None:
 
     @app.exception_handler(EvidenceStoreError)
     @app.exception_handler(WorkflowError)
+    @app.exception_handler(RetrievalError)
     @app.exception_handler(RuntimeError)
     @app.exception_handler(ValueError)
     async def domain_error(_request: Request, exc: Exception) -> JSONResponse:

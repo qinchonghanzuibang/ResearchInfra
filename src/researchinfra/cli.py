@@ -46,6 +46,7 @@ from researchinfra.models.base import ModelProviderConfigurationError, ModelProv
 from researchinfra.models.dispatcher import ModelDispatcher, task_for_skill_category
 from researchinfra.readings import ReadingError, ReadingService
 from researchinfra.results import ResultRegistry
+from researchinfra.retrieval import RetrievalError, SemanticEvidenceEngine
 from researchinfra.skills import READING_MODES, SkillError, SkillNotFoundError, SkillRunner
 from researchinfra.sources import SourceNotFoundError, SourceRegistry, SourceRegistryError
 from researchinfra.submission import SubmissionService
@@ -239,6 +240,47 @@ def build_parser() -> argparse.ArgumentParser:
     document_chunks.add_argument("document_id", help="Document id.")
     document_chunks.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
     document_chunks.add_argument("--limit", type=int, default=10, help="Maximum chunks to print.")
+
+    search_parser = subparsers.add_parser(
+        "search", help="Search canonical workspace evidence with ranked retrieval."
+    )
+    search_parser.add_argument("query", type=_nonempty)
+    search_parser.add_argument("--workspace", required=True)
+    search_parser.add_argument(
+        "--mode", choices=("keyword", "semantic", "hybrid"), default="hybrid"
+    )
+    search_parser.add_argument("--project")
+    search_parser.add_argument("--type", dest="object_type")
+    search_parser.add_argument("--source")
+    search_parser.add_argument("--author")
+    search_parser.add_argument("--year", type=int)
+    search_parser.add_argument("--tag")
+    search_parser.add_argument("--limit", type=int, default=20)
+    search_parser.add_argument("--json", action="store_true")
+
+    semantic_parser = subparsers.add_parser(
+        "semantic-index", help="Inspect or rebuild the disposable semantic evidence index."
+    )
+    semantic_subparsers = semantic_parser.add_subparsers(dest="semantic_command", required=True)
+    semantic_status = semantic_subparsers.add_parser("status")
+    semantic_status.add_argument("--workspace", required=True)
+    semantic_rebuild = semantic_subparsers.add_parser("rebuild")
+    semantic_rebuild.add_argument("--workspace", required=True)
+    semantic_rebuild.add_argument(
+        "--lexical-only",
+        action="store_true",
+        help="Rebuild retrieval units without calling an embedding provider.",
+    )
+
+    assistant_parser = subparsers.add_parser(
+        "ask", help="Ask a grounded question over workspace evidence."
+    )
+    assistant_parser.add_argument("question", type=_nonempty)
+    assistant_parser.add_argument("--workspace", required=True)
+    assistant_parser.add_argument("--project")
+    assistant_parser.add_argument(
+        "--mode", choices=("keyword", "semantic", "hybrid"), default="hybrid"
+    )
 
     feed_parser = subparsers.add_parser("feed", help="Manage discovery feeds.")
     feed_subparsers = feed_parser.add_subparsers(dest="feed_command", required=True)
@@ -628,6 +670,9 @@ def _run(argv: Sequence[str] | None = None) -> int:
     if args.command == "document":
         return _run_document(args)
 
+    if args.command in {"search", "semantic-index", "ask"}:
+        return _run_retrieval(args)
+
     if args.command == "skill":
         return _run_skill(args)
 
@@ -732,6 +777,53 @@ def _is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _run_retrieval(args: argparse.Namespace) -> int:
+    engine = SemanticEvidenceEngine(args.workspace)
+    try:
+        if args.command == "search":
+            result = engine.search(
+                args.query,
+                mode=args.mode,
+                project_id=args.project,
+                source_id=args.source,
+                object_type=args.object_type,
+                author=args.author,
+                year=args.year,
+                tag=args.tag,
+                limit=args.limit,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                for warning in result["warnings"]:
+                    print(f"Warning: {warning}", file=sys.stderr)
+                for item in result["items"]:
+                    print(
+                        f"{item['combined_rank']}\t{item['object_type']}\t"
+                        f"{item['title']}\t{item['navigation_target']}"
+                    )
+            return 0
+        if args.command == "semantic-index":
+            result = (
+                engine.status()
+                if args.semantic_command == "status"
+                else engine.rebuild_lexical()
+                if args.lexical_only
+                else engine.rebuild_semantic()
+            )
+            print(yaml.safe_dump(result, sort_keys=False).strip())
+            return 0
+        answer = engine.ask(
+            args.question,
+            project_id=args.project,
+            mode=args.mode,
+        )
+        print(yaml.safe_dump(answer.model_dump(mode="json"), sort_keys=False).strip())
+        return 0
+    except RetrievalError as exc:
+        return _error(str(exc), code=2)
 
 
 def _run_source(args: argparse.Namespace) -> int:
