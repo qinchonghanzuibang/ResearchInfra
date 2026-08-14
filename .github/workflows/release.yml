@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v-prefixed tag to release
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }} release gate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: python -m pip install -e ".[dev,ui,experiments]"
+      - run: python -m ruff check .
+      - run: python -m ruff format --check .
+      - run: python -m pytest
+
+  frontend:
+    name: Frontend release gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run lint
+      - run: npm --prefix web run test -- --run
+      - run: npm --prefix web run build
+
+  browser:
+    name: Chromium and visual release gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: npm --prefix web ci
+      - run: python -m pip install -e ".[ui]"
+      - run: npm --prefix web run build
+      - run: PLAYWRIGHT_BROWSERS_PATH=.playwright npm --prefix web exec playwright install --with-deps chromium
+      - run: npm --prefix web run test:e2e
+
+  package:
+    name: Build and publish GitHub Release assets
+    needs: [python, frontend, browser]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - run: python -m pip install --upgrade build ".[ui]"
+      - run: python -m build
+      - name: Verify tag and package version agree
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: python -c "import researchinfra, os; assert os.environ['RELEASE_TAG'] == 'v' + researchinfra.__version__"
+      - name: Dogfood installed wheel and lifecycle contracts
+        run: python scripts/dogfood_platform.py --wheel dist/*.whl --benchmark-scale 0.001
+      - name: Verify wheel contents and isolated install
+        run: |
+          python -m zipfile --list dist/*.whl
+          TARGET="$(mktemp -d)"
+          python -m pip install --target "$TARGET" dist/*.whl
+          PYTHONPATH="$TARGET" python -m researchinfra --version
+          PYTHONPATH="$TARGET" python -c "from researchinfra.mcp_server import create_mcp_server"
+      - name: Generate SHA-256 checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: researchinfra-release-artifacts
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+      - name: Create GitHub Release and attach verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --title "ResearchInfra ${RELEASE_TAG#v}"
+
+# PyPI is intentionally not configured here: no trusted-publishing environment
+# exists in the repository. A future publish job can use id-token: write after
+# maintainers configure a PyPI Trusted Publisher; no repository token is needed.

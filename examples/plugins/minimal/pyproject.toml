@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "researchinfra-example-checker"
+version = "1.0.0"
+requires-python = ">=3.10"
+dependencies = ["researchinfra>=0.2,<0.3"]
+
+[project.entry-points."researchinfra.plugins"]
+example-checker = "researchinfra_example_plugin:plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]

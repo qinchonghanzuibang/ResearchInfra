@@ -1,4 +1,5 @@
 import builtins
+import json
 
 from researchinfra.agent_runtime import AgentRuntimeService
 from researchinfra.cli import run
@@ -52,6 +53,97 @@ def test_cli_ui_rejects_accidental_public_binding(tmp_path, capsys) -> None:  # 
 
     assert exit_code == 2
     assert "Refusing a non-loopback bind" in capsys.readouterr().err
+
+
+def test_cli_plugin_manager_and_lifecycle_commands(tmp_path, capsys, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    workspace = tmp_path / "workspace"
+    preferences = tmp_path / "preferences"
+    monkeypatch.setenv("RESEARCHINFRA_PREFERENCES_DIR", str(preferences))
+    assert run(["init", str(workspace)]) == 0
+    capsys.readouterr()
+
+    assert run(["plugin", "list", "--workspace", str(workspace), "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert {"reference-importer", "reference-models", "reference-checker", "reference-venue"} <= {
+        item["id"] for item in rows
+    }
+    assert (
+        run(
+            [
+                "plugin",
+                "enable",
+                "reference-importer",
+                "--workspace",
+                str(workspace),
+            ]
+        )
+        == 0
+    )
+    assert "state: enabled" in capsys.readouterr().out
+    assert (
+        run(
+            [
+                "plugin",
+                "configure",
+                "reference-importer",
+                "--workspace",
+                str(workspace),
+                "--workspace-json",
+                '{"mode":"preview"}',
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run(
+            [
+                "plugin",
+                "test",
+                "reference-importer",
+                "--workspace",
+                str(workspace),
+            ]
+        )
+        == 0
+    )
+    assert "state: ready" in capsys.readouterr().out
+    assert run(["plugin", "doctor", "--workspace", str(workspace)]) == 0
+    capsys.readouterr()
+
+    assert run(["migrate", "--workspace", str(workspace), "--preview"]) == 0
+    assert "status: current" in capsys.readouterr().out
+    backup = tmp_path / "backup.zip"
+    assert (
+        run(
+            [
+                "backup",
+                "--workspace",
+                str(workspace),
+                "--output",
+                str(backup),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    restored = tmp_path / "restored"
+    assert (
+        run(
+            [
+                "restore",
+                str(backup),
+                "--destination",
+                str(restored),
+                "--yes",
+            ]
+        )
+        == 0
+    )
+    assert "status: restored" in capsys.readouterr().out
+    assert run(["doctor", "--workspace", str(restored), "--json"]) in {0, 2}
+    report = json.loads(capsys.readouterr().out)
+    assert report["mutated"] is False
 
 
 def test_cli_durable_agent_lifecycle(tmp_path, capsys, monkeypatch) -> None:  # type: ignore[no-untyped-def]

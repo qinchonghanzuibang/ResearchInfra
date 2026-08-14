@@ -85,6 +85,57 @@ class ApplicationPreferences:
         data["onboarding"] = values
         self._write(data)
 
+    def extension_preferences(self) -> dict[str, dict[str, Any]]:
+        """Return OS-local plugin preferences without resolving secret values."""
+
+        values = self._read().get("extensions", {})
+        if not isinstance(values, dict):
+            return {}
+        return {
+            str(key): dict(value)
+            for key, value in values.items()
+            if isinstance(key, str) and isinstance(value, dict)
+        }
+
+    def set_extension_enabled(self, plugin_id: str, enabled: bool) -> None:
+        """Persist a per-user enable switch for installed trusted code."""
+
+        data = self._read()
+        extensions = data.get("extensions")
+        if not isinstance(extensions, dict):
+            extensions = {}
+        record = extensions.get(plugin_id)
+        if not isinstance(record, dict):
+            record = {}
+        extensions[plugin_id] = {**record, "enabled": enabled, "updated_at": _now()}
+        data["extensions"] = extensions
+        self._write(data)
+
+    def set_extension_config(
+        self,
+        plugin_id: str,
+        *,
+        user: dict[str, Any],
+        secret_environment: dict[str, str],
+    ) -> None:
+        """Persist non-secret user settings and secret environment variable names."""
+
+        data = self._read()
+        extensions = data.get("extensions")
+        if not isinstance(extensions, dict):
+            extensions = {}
+        record = extensions.get(plugin_id)
+        if not isinstance(record, dict):
+            record = {}
+        extensions[plugin_id] = {
+            **record,
+            "config": user,
+            "secret_environment": secret_environment,
+            "updated_at": _now(),
+        }
+        data["extensions"] = extensions
+        self._write(data)
+
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
             return {}

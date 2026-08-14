@@ -25,8 +25,8 @@ Options:
   the files that will be reset.
 
 The command writes `.researchinfra/workspace.yaml`, starter directory guides,
-skill placeholders, venue template placeholders, and agent backend placeholders
-when they are missing.
+built-in skill metadata, venue templates, and disabled backend configuration when they
+are missing.
 
 ## Workbench
 
@@ -273,11 +273,11 @@ researchinfra skill run paper_card \
   --dry-run
 ```
 
-Running without `--dry-run` uses the workspace default selected for the skill's
-task tier. In this alpha, only `openai-compatible` has an executable runtime
-adapter; set its default and configure `OPENAI_API_KEY` before running a skill.
-Other provider kinds are recorded as extension points and fail with setup
-guidance rather than silently falling back to a different provider.
+Running without `--dry-run` uses the workspace default selected for the skill's task
+tier. OpenAI-compatible, Anthropic, OpenRouter, Ollama, vLLM-compatible, and LiteLLM
+adapters execute their documented protocols. Configure the selected provider through
+ordinary workspace settings and environment credentials; ResearchInfra never silently
+falls back to a different provider.
 
 ## Reading
 
@@ -313,16 +313,38 @@ a provider is missing, uninstalled, or unconfigured. It never prints API key
 values. Supported provider kinds are `openai-compatible`, `litellm`, `ollama`,
 `anthropic`, `openrouter`, and `vllm`.
 
-Model defaults are used by `skill run`, `paper read`, Paper Card creation, and
-Idea Card generation. `can_execute: true` currently means an OpenAI-compatible
-runtime is configured; the remaining provider kinds are non-executable
-placeholders until concrete adapters are installed.
+Model defaults are used by `skill run`, `paper read`, Paper Card creation, Idea Card
+generation, assisted reasoning/writing, and semantic embeddings. `can_execute: true`
+means the selected adapter has its required local configuration; it is not a network
+availability guarantee.
 
 OpenAI-compatible runtime calls use:
 
 - `OPENAI_API_KEY`
 - `OPENAI_BASE_URL` optional
 - `OPENAI_MODEL` optional
+
+## Extensions and operations
+
+```bash
+researchinfra plugin list --workspace /tmp/ri-demo
+researchinfra plugin show reference-importer --workspace /tmp/ri-demo
+researchinfra plugin enable reference-importer --workspace /tmp/ri-demo
+researchinfra plugin configure reference-importer --workspace /tmp/ri-demo \
+  --workspace-json '{"mode":"preview"}'
+researchinfra plugin test reference-importer --workspace /tmp/ri-demo
+researchinfra plugin doctor --workspace /tmp/ri-demo
+researchinfra doctor --workspace /tmp/ri-demo
+researchinfra migrate --workspace /tmp/ri-demo --preview
+researchinfra backup --workspace /tmp/ri-demo --output /tmp/ri-demo.zip
+researchinfra restore /tmp/ri-demo.zip --destination /tmp/ri-restored --preview
+researchinfra mcp --workspace /tmp/ri-demo
+```
+
+Plugins are installed trusted Python packages; the CLI never imports arbitrary Python
+found in a workspace. Configuration stores ordinary values separately from secret
+environment-variable references. Migration, restore, and consequential MCP operations
+retain explicit preview or approval boundaries.
 
 ## Cards
 

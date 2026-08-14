@@ -587,9 +587,23 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .provider-list { display: flex; flex-direction: column; }
 .provider-row { display: flex; align-items: center; min-height: 49px; gap: 10px; border-bottom: 1px solid var(--border); }
 .provider-row > div:first-child { display: flex; min-width: 0; flex: 1; flex-direction: column; }
+.provider-row > svg + div { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .provider-row strong { font-size: 10.5px; }
 .provider-row span { color: var(--text-tertiary); font-size: 9px; }
 .secret-state { display: flex; align-items: center; gap: 4px; color: var(--text-tertiary); font-size: 8.5px; }
+.plugin-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 12px; color: var(--text-tertiary); font-size: 9px; }
+.plugin-list, .doctor-findings { max-height: 420px; overflow: auto; border-top: 1px solid var(--border); }
+.plugin-row { display: grid; min-height: 72px; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; padding: 8px 0; }
+.plugin-row > div { gap: 2px; }
+.plugin-row small { color: var(--text-tertiary); font-size: 8.5px; }
+.plugin-config { grid-column: 1 / -1; width: 100%; }
+.plugin-config summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+.plugin-config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.plugin-config-grid textarea { min-height: 96px; font-family: var(--font-mono); }
+.plugin-config-grid pre { max-height: 132px; overflow: auto; padding: 10px; border-radius: 8px; background: var(--surface); font-size: 11px; }
+.lifecycle-form { display: grid; gap: 8px; }
+.lifecycle-form label { display: grid; gap: 4px; color: var(--text-secondary); font-size: 9px; font-weight: 600; }
+.lifecycle-form input { width: 100%; min-height: 34px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); font-size: 10px; }
 
 .search-page-form { display: flex; max-width: 780px; height: 47px; align-items: center; margin-bottom: 24px; padding: 0 7px 0 13px; gap: 9px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-raised); }
 .search-page-form input { height: auto; flex: 1; border: 0; background: transparent; box-shadow: none; }
@@ -1013,6 +1027,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
   .method-grid { grid-template-columns: repeat(2, 1fr); }
   .assistant-layout { grid-template-columns: 1fr; }
   .coverage-workbench, .remote-settings-grid { grid-template-columns: 1fr; }
+  .plugin-config-grid { grid-template-columns: 1fr; }
   .reviews-workbench { grid-template-columns: 220px minmax(440px, 1fr); overflow-x: auto; }
   .submission-grid { grid-template-columns: 1fr; }
 }

@@ -83,6 +83,65 @@ def test_health_dashboard_project_library_search_graph_and_spa(client: TestClien
     assert client.get("/assets/does-not-exist.js").status_code == 404
 
 
+def test_plugin_doctor_migration_backup_and_restore_api(
+    client: TestClient, workspace: Path, tmp_path: Path
+) -> None:
+    plugins = client.get("/api/v1/plugins")
+    assert plugins.status_code == 200
+    assert "reference-importer" in {item["id"] for item in plugins.json()["items"]}
+    enabled = client.post("/api/v1/plugins/reference-importer/enable")
+    assert enabled.json()["item"]["state"] == "enabled"
+    configured = client.put(
+        "/api/v1/plugins/reference-importer/config",
+        json={
+            "workspace": {"mode": "preview"},
+            "user": {},
+            "secret_environment": {},
+        },
+    )
+    assert configured.status_code == 200
+    assert configured.json()["item"]["configuration"]["workspace"] == {"mode": "preview"}
+    assert client.post("/api/v1/plugins/reference-importer/test").json()["item"]["state"] == "ready"
+
+    doctor = client.get("/api/v1/doctor").json()["item"]
+    assert doctor["mutated"] is False
+    assert set(doctor["counts"]) == {"healthy", "warning", "error", "unavailable"}
+    preview = client.get("/api/v1/migrations/preview").json()["item"]
+    assert preview["current_schema"] == "0.1"
+    assert preview["mutated"] is False
+    assert client.post("/api/v1/migrations", json={"confirmed": False}).status_code == 400
+    migrated = client.post("/api/v1/migrations", json={"confirmed": True})
+    assert migrated.status_code == 200
+    assert migrated.json()["item"]["status"] == "completed"
+
+    archive = tmp_path / "api-backup.zip"
+    backup = client.post(
+        "/api/v1/backups",
+        json={"output": str(archive), "confirmed": True},
+    )
+    assert backup.status_code == 200
+    assert backup.json()["item"]["schema_version"] == "0.2"
+    destination = tmp_path / "api-restored"
+    restore_preview = client.post(
+        "/api/v1/restore/preview",
+        json={"archive": str(archive), "destination": str(destination)},
+    )
+    assert restore_preview.json()["item"]["conflict_count"] == 0
+    restored = client.post(
+        "/api/v1/restore",
+        json={
+            "archive": str(archive),
+            "destination": str(destination),
+            "confirmed": True,
+            "overwrite": False,
+            "migrate": True,
+        },
+    )
+    assert restored.status_code == 200
+    assert restored.json()["item"]["verified"] is True
+    assert (destination / ".researchinfra" / "workspace.yaml").is_file()
+
+
 def test_inbox_mutations_persist_canonical_state(client: TestClient, workspace: Path) -> None:
     promoted = client.post("/api/v1/inbox/inbox-promote/promote")
     skipped = client.post("/api/v1/inbox/inbox-skip/skip")

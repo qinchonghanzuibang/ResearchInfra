@@ -42,6 +42,7 @@ export function LibraryPage() {
   const [comparisonProject, setComparisonProject] = useState("")
   const [search, setSearch] = useState("")
   const [recentOnly, setRecentOnly] = useState(false)
+  const [visibleCount, setVisibleCount] = useState(100)
   const queryClient = useQueryClient()
   const data = useQuery({
     queryKey: ["library", type],
@@ -59,7 +60,7 @@ export function LibraryPage() {
     <div className="library-layout">
       <aside className="library-filters">
         <div className="pane-label"><Filter size={14} />Object types</div>
-        {objectTypes.map(([value, label]) => <button className={`filter-button ${type === value ? "active" : ""}`} key={value} onClick={() => { setType(value); setSelectedId(null); compare.reset() }}><span>{label}</span><span>{type === value ? data.data?.total ?? "–" : ""}</span></button>)}
+        {objectTypes.map(([value, label]) => <button className={`filter-button ${type === value ? "active" : ""}`} key={value} onClick={() => { setType(value); setSelectedId(null); setVisibleCount(100); compare.reset() }}><span>{label}</span><span>{type === value ? data.data?.total ?? "–" : ""}</span></button>)}
         <div className="filter-rule" />
         <div className="pane-label">Research filters</div>
         <label className="check-filter"><input type="checkbox" disabled />Linked to project</label>
@@ -70,7 +71,7 @@ export function LibraryPage() {
 
       <section className="library-center">
         <label className="pane-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${type.replaceAll("_", " ")}`} /></label>
-        {data.isLoading ? <LoadingState /> : data.error ? <ErrorState error={data.error} retry={() => data.refetch()} /> : items.length ? <div className="object-list">{items.map((item) => <div className="object-row-wrap" key={identifier(item)}>{type === "documents" && <label className="comparison-check" title="Select for comparison"><input type="checkbox" aria-label={`Select ${labelFor(item)} for comparison`} checked={selectedDocuments.includes(identifier(item))} onChange={(event) => setSelectedDocuments((current) => event.target.checked ? [...current, identifier(item)] : current.filter((id) => id !== identifier(item)))} /></label>}<button className={`object-row ${identifier(selected) === identifier(item) ? "selected" : ""}`} onClick={() => setSelectedId(identifier(item))}><div className="object-icon"><FileText size={16} /></div><div><strong>{labelFor(item)}</strong><span>{subtitleFor(item)}</span></div>{item.status && <StatusBadge value={item.status} />}{item.extraction_status && <StatusBadge value={item.extraction_status} />}</button></div>)}</div> : <EmptyState title={`No ${type}`} detail={type === "documents" ? "Imported metadata-only papers have no extracted document. Import a PDF or text attachment to inspect content." : "Canonical workspace records will appear here as they are created."} action={type === "sources" || type === "documents" ? <Link className="button" to="/import">Import research</Link> : undefined} />}
+        {data.isLoading ? <LoadingState /> : data.error ? <ErrorState error={data.error} retry={() => data.refetch()} /> : items.length ? <div className="object-list" data-testid="paginated-library">{items.slice(0, visibleCount).map((item) => <div className="object-row-wrap" key={identifier(item)}>{type === "documents" && <label className="comparison-check" title="Select for comparison"><input type="checkbox" aria-label={`Select ${labelFor(item)} for comparison`} checked={selectedDocuments.includes(identifier(item))} onChange={(event) => setSelectedDocuments((current) => event.target.checked ? [...current, identifier(item)] : current.filter((id) => id !== identifier(item)))} /></label>}<button className={`object-row ${identifier(selected) === identifier(item) ? "selected" : ""}`} onClick={() => setSelectedId(identifier(item))}><div className="object-icon"><FileText size={16} /></div><div><strong>{labelFor(item)}</strong><span>{subtitleFor(item)}</span></div>{item.status && <StatusBadge value={item.status} />}{item.extraction_status && <StatusBadge value={item.extraction_status} />}</button></div>)}{items.length > visibleCount && <button className="button secondary section-button" onClick={() => setVisibleCount((value) => value + 100)}>Load 100 more · {items.length - visibleCount} remaining</button>}</div> : <EmptyState title={`No ${type}`} detail={type === "documents" ? "Imported metadata-only papers have no extracted document. Import a PDF or text attachment to inspect content." : "Canonical workspace records will appear here as they are created."} action={type === "sources" || type === "documents" ? <Link className="button" to="/import">Import research</Link> : undefined} />}
       </section>
 
       <section className="library-inspector">

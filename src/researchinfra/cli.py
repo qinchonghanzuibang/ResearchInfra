@@ -13,6 +13,7 @@ import threading
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -37,6 +38,7 @@ from researchinfra.documents import (
     DocumentStore,
 )
 from researchinfra.experiment_tracking import ExperimentTracker, ExperimentTrackingError
+from researchinfra.extensions import ExtensionManager, ExtensionManagerError
 from researchinfra.imports import (
     ImportBatchNotFoundError,
     ImportLimitError,
@@ -45,6 +47,14 @@ from researchinfra.imports import (
     ImportService,
     ImportServiceError,
 )
+from researchinfra.lifecycle import (
+    LifecycleError,
+    MigrationService,
+    SyntheticWorkspaceBenchmark,
+    WorkspaceBackup,
+    WorkspaceDoctor,
+)
+from researchinfra.mcp_server import run_mcp_server
 from researchinfra.model_registry import MODEL_TASKS, ModelRegistry, ModelRegistryError
 from researchinfra.models.base import ModelProviderConfigurationError, ModelProviderRequestError
 from researchinfra.models.dispatcher import ModelDispatcher, task_for_skill_category
@@ -141,6 +151,75 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Explicitly allow binding to a non-loopback interface.",
     )
+
+    mcp_parser = subparsers.add_parser(
+        "mcp", help="Run the local proposal-safe MCP server over stdio."
+    )
+    mcp_parser.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+
+    plugin_parser = subparsers.add_parser("plugin", help="Manage installed extension plugins.")
+    plugin_subparsers = plugin_parser.add_subparsers(dest="plugin_command", required=True)
+    for action in ("list", "doctor"):
+        child = plugin_subparsers.add_parser(action)
+        child.add_argument("--workspace", required=True)
+        child.add_argument("--json", action="store_true")
+    for action in ("show", "enable", "disable", "test"):
+        child = plugin_subparsers.add_parser(action)
+        child.add_argument("plugin_id")
+        child.add_argument("--workspace", required=True)
+        child.add_argument("--json", action="store_true")
+    plugin_configure = plugin_subparsers.add_parser(
+        "configure", help="Store typed non-secret settings and secret environment references."
+    )
+    plugin_configure.add_argument("plugin_id")
+    plugin_configure.add_argument("--workspace", required=True)
+    plugin_configure.add_argument("--workspace-json", default="{}")
+    plugin_configure.add_argument("--user-json", default="{}")
+    plugin_configure.add_argument(
+        "--secret-environment",
+        action="append",
+        default=[],
+        metavar="FIELD=ENV_VAR",
+    )
+    plugin_configure.add_argument("--json", action="store_true")
+
+    doctor_parser = subparsers.add_parser("doctor", help="Diagnose workspace health read-only.")
+    doctor_parser.add_argument("--workspace", required=True)
+    doctor_parser.add_argument("--json", action="store_true")
+
+    migrate_parser = subparsers.add_parser("migrate", help="Preview or apply schema migrations.")
+    migrate_parser.add_argument("--workspace", required=True)
+    migrate_mode = migrate_parser.add_mutually_exclusive_group(required=True)
+    migrate_mode.add_argument("--preview", action="store_true")
+    migrate_mode.add_argument("--yes", action="store_true", help="Apply after reviewing preview.")
+    migrate_mode.add_argument("--recover", action="store_true")
+    migrate_parser.add_argument("--json", action="store_true")
+
+    backup_parser = subparsers.add_parser("backup", help="Create a verified portable backup.")
+    backup_parser.add_argument("--workspace", required=True)
+    backup_parser.add_argument("--output", required=True)
+    backup_parser.add_argument("--include-pdfs", action="store_true")
+    backup_parser.add_argument("--include-artifacts", action="store_true")
+    backup_parser.add_argument("--json", action="store_true")
+
+    restore_parser = subparsers.add_parser("restore", help="Preview or restore a workspace backup.")
+    restore_parser.add_argument("archive")
+    restore_parser.add_argument("--destination", required=True)
+    restore_parser.add_argument("--preview", action="store_true")
+    restore_parser.add_argument("--yes", action="store_true", help="Confirm restore.")
+    restore_parser.add_argument("--overwrite", action="store_true")
+    restore_parser.add_argument("--migrate", action="store_true")
+    restore_parser.add_argument("--json", action="store_true")
+
+    benchmark_parser = subparsers.add_parser(
+        "benchmark", help="Generate or measure synthetic large-workspace fixtures."
+    )
+    benchmark_subparsers = benchmark_parser.add_subparsers(dest="benchmark_command", required=True)
+    benchmark_generate = benchmark_subparsers.add_parser("generate")
+    benchmark_generate.add_argument("--destination", required=True)
+    benchmark_generate.add_argument("--scale", type=float, default=1.0)
+    benchmark_run = benchmark_subparsers.add_parser("run")
+    benchmark_run.add_argument("--workspace", required=True)
 
     source_parser = subparsers.add_parser("source", help="Manage workspace research sources.")
     source_subparsers = source_parser.add_subparsers(dest="source_command", required=True)
@@ -959,12 +1038,17 @@ def _run(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code or 0)
 
-    workspace_free_remote = args.command == "remote" and args.remote_command in {
+    workspace_free_command = args.command == "remote" and args.remote_command in {
         "profiles",
         "profile-add",
         "profile-delete",
     }
-    if args.command and args.command not in {"init", "ui"} and not workspace_free_remote:
+    workspace_free_command = (
+        workspace_free_command
+        or args.command == "restore"
+        or (args.command == "benchmark" and args.benchmark_command == "generate")
+    )
+    if args.command and args.command not in {"init", "ui"} and not workspace_free_command:
         workspace = getattr(args, "workspace", None)
         if not isinstance(workspace, str) or not workspace.strip():
             return _error("`--workspace` must not be empty.", code=2)
@@ -1000,6 +1084,28 @@ def _run(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "ui":
         return _run_ui(args)
+
+    if args.command == "mcp":
+        run_mcp_server(args.workspace)
+        return 0
+
+    if args.command == "plugin":
+        return _run_plugin(args)
+
+    if args.command == "doctor":
+        return _run_doctor(args)
+
+    if args.command == "migrate":
+        return _run_migrate(args)
+
+    if args.command == "backup":
+        return _run_backup(args)
+
+    if args.command == "restore":
+        return _run_restore(args)
+
+    if args.command == "benchmark":
+        return _run_benchmark(args)
 
     if args.command == "feed":
         return _run_feed(args)
@@ -1062,6 +1168,131 @@ def _run(argv: Sequence[str] | None = None) -> int:
         return _run_agent(args)
 
     parser.print_help()
+    return 0
+
+
+def _print_result(value: Any, *, as_json: bool = False) -> None:
+    print(
+        json.dumps(value, indent=2, sort_keys=True)
+        if as_json
+        else yaml.safe_dump(value, sort_keys=False).strip()
+    )
+
+
+def _run_plugin(args: argparse.Namespace) -> int:
+    manager = ExtensionManager(
+        args.workspace,
+        preferences_dir=os.environ.get("RESEARCHINFRA_PREFERENCES_DIR") or None,
+    )
+    try:
+        if args.plugin_command == "list":
+            result: Any = manager.list()
+        elif args.plugin_command == "show":
+            result = manager.show(args.plugin_id)
+        elif args.plugin_command == "enable":
+            result = manager.enable(args.plugin_id)
+        elif args.plugin_command == "disable":
+            result = manager.disable(args.plugin_id)
+        elif args.plugin_command == "test":
+            result = manager.test(args.plugin_id)
+        elif args.plugin_command == "configure":
+            workspace_values = json.loads(args.workspace_json)
+            user_values = json.loads(args.user_json)
+            if not isinstance(workspace_values, dict) or not isinstance(user_values, dict):
+                raise ExtensionManagerError("Plugin configuration JSON must contain objects.")
+            environment = {}
+            for item in args.secret_environment:
+                if "=" not in item:
+                    raise ExtensionManagerError(
+                        "Secret environment references must use FIELD=ENV_VAR."
+                    )
+                key, value = item.split("=", 1)
+                environment[key] = value
+            result = manager.configure(
+                args.plugin_id,
+                workspace=workspace_values,
+                user=user_values,
+                secret_environment=environment,
+            )
+        elif args.plugin_command == "doctor":
+            result = manager.doctor()
+        else:  # pragma: no cover - argparse guards the command
+            return _error("Unknown plugin command.", code=2)
+    except (ExtensionManagerError, json.JSONDecodeError) as exc:
+        return _error(str(exc), code=2)
+    _print_result(result, as_json=args.json)
+    if args.plugin_command == "test" and isinstance(result, dict):
+        return 0 if result.get("state") == "ready" else 2
+    return 0
+
+
+def _run_doctor(args: argparse.Namespace) -> int:
+    result = WorkspaceDoctor(
+        args.workspace,
+        preferences_dir=os.environ.get("RESEARCHINFRA_PREFERENCES_DIR") or None,
+    ).run()
+    _print_result(result, as_json=args.json)
+    return 2 if result["status"] == "error" else 0
+
+
+def _run_migrate(args: argparse.Namespace) -> int:
+    service = MigrationService(args.workspace)
+    try:
+        result = (
+            service.preview()
+            if args.preview
+            else service.recover()
+            if args.recover
+            else service.migrate()
+        )
+    except LifecycleError as exc:
+        return _error(str(exc), code=2)
+    _print_result(result, as_json=args.json)
+    return 0
+
+
+def _run_backup(args: argparse.Namespace) -> int:
+    try:
+        result = WorkspaceBackup(args.workspace).create(
+            args.output,
+            include_pdfs=args.include_pdfs,
+            include_artifacts=args.include_artifacts,
+        )
+    except LifecycleError as exc:
+        return _error(str(exc), code=2)
+    _print_result(result, as_json=args.json)
+    return 0
+
+
+def _run_restore(args: argparse.Namespace) -> int:
+    try:
+        if args.preview or not args.yes:
+            result = WorkspaceBackup.inspect(args.archive, args.destination)
+        else:
+            result = WorkspaceBackup.restore(
+                args.archive,
+                args.destination,
+                overwrite=args.overwrite,
+                migrate=args.migrate,
+            )
+    except LifecycleError as exc:
+        return _error(str(exc), code=2)
+    _print_result(result, as_json=args.json)
+    if not args.preview and not args.yes:
+        print("Preview only. Re-run with --yes after reviewing conflicts.")
+    return 0
+
+
+def _run_benchmark(args: argparse.Namespace) -> int:
+    try:
+        result = (
+            SyntheticWorkspaceBenchmark.generate(args.destination, scale=args.scale)
+            if args.benchmark_command == "generate"
+            else SyntheticWorkspaceBenchmark.run(args.workspace)
+        )
+    except LifecycleError as exc:
+        return _error(str(exc), code=2)
+    _print_result(result, as_json=True)
     return 0
 
 

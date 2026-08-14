@@ -1,4 +1,4 @@
-"""Model provider interfaces and placeholder adapters."""
+"""Model-provider capability contracts and executable adapters."""
 
 from researchinfra.models.adapters import (
     AnthropicProvider,

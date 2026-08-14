@@ -32,6 +32,9 @@ class WorkspaceConfigError(WorkspaceError):
     """Raised when workspace metadata cannot be parsed or validated."""
 
 
+SUPPORTED_SCHEMA_VERSION = "0.2"
+
+
 WORKSPACE_DIRECTORIES: tuple[str, ...] = (
     ".researchinfra",
     "sources",
@@ -106,7 +109,7 @@ class InitializedWorkspace:
 
 
 def default_workspace_config(name: str) -> WorkspaceConfig:
-    """Build a default config with disabled provider and backend placeholders."""
+    """Build a default config with disabled provider and backend declarations."""
 
     return WorkspaceConfig(
         name=name,
@@ -209,9 +212,22 @@ def load_workspace_config(path: str | Path) -> WorkspaceConfig:
             "Run `researchinfra init <workspace>` first."
         )
     try:
-        return validate_yaml_model(
+        config = validate_yaml_model(
             WorkspaceConfig, read_yaml_mapping(config_path), path=config_path
         )
+        try:
+            current = tuple(int(part) for part in config.schema_version.split("."))
+            supported = tuple(int(part) for part in SUPPORTED_SCHEMA_VERSION.split("."))
+        except ValueError as exc:
+            raise WorkspaceConfigError(
+                f"Malformed workspace schema version: {config.schema_version}"
+            ) from exc
+        if current > supported:
+            raise WorkspaceConfigError(
+                f"Workspace schema {config.schema_version} is newer than supported "
+                f"{SUPPORTED_SCHEMA_VERSION}."
+            )
+        return config
     except WorkspaceDataError as exc:
         raise WorkspaceConfigError(str(exc)) from exc
 

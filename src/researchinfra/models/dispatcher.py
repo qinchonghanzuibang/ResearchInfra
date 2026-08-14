@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from researchinfra.model_registry import ModelRegistry, ModelRegistryError
-from researchinfra.models.adapters import OpenAICompatibleProvider
+from researchinfra.models.adapters import provider_class
 from researchinfra.models.base import ModelProvider, ModelProviderConfigurationError
 
 
@@ -25,13 +25,10 @@ class ModelDispatcher:
             raise ModelProviderConfigurationError(str(exc)) from exc
         if config is None:
             return None
-        if config.provider == "openai-compatible":
-            return OpenAICompatibleProvider(config)
-        raise ModelProviderConfigurationError(
-            f"The `{config.provider}` provider is selected for `{task}`, but ResearchInfra 0.1 "
-            "does not include an executable adapter for it. Configure an `openai-compatible` "
-            "provider for this task, use --dry-run, or add the provider adapter."
-        )
+        try:
+            return provider_class(config.provider)(config)
+        except ModelProviderConfigurationError:
+            raise
 
 
 def task_for_skill_category(category: str) -> str:

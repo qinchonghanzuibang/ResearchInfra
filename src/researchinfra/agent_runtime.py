@@ -164,6 +164,7 @@ class AgentRuntimeService:
         *,
         audit: AuditLog | None = None,
         enable_test_backend: bool | None = None,
+        reconcile_on_init: bool = True,
     ) -> None:
         self.workspace = require_workspace(workspace)
         self.paths = SafeWorkspacePaths(self.workspace)
@@ -182,7 +183,8 @@ class AgentRuntimeService:
             if enable_test_backend is None
             else enable_test_backend
         )
-        self.reconcile()
+        if reconcile_on_init:
+            self.reconcile()
 
     # ------------------------------------------------------------------
     # Durable task DAG

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,13 @@ from researchinfra.workspace_files import (
 class ResearchWorkbench:
     """High-level, workspace-bound queries and commands for the GUI."""
 
-    def __init__(self, workspace: str | Path, *, user_config_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        workspace: str | Path,
+        *,
+        user_config_dir: str | Path | None = None,
+        reconcile_agents: bool = True,
+    ) -> None:
         self.workspace = require_workspace(workspace)
         self.paths = SafeWorkspacePaths(self.workspace)
         self.audit = AuditLog(self.workspace)
@@ -69,7 +76,11 @@ class ResearchWorkbench:
         self.semantic = SemanticEvidenceEngine(self.workspace)
         self.imports = ImportService(self.workspace)
         self.paper = PaperWorkspaceService(self.workspace, audit=self.audit)
-        self.agents = AgentRuntimeService(self.workspace, audit=self.audit)
+        self.agents = AgentRuntimeService(
+            self.workspace,
+            audit=self.audit,
+            reconcile_on_init=reconcile_agents,
+        )
         self.watcher_running = False
 
     def workspace_metadata(self) -> dict[str, Any]:
@@ -800,29 +811,31 @@ class ResearchWorkbench:
         tasks: list[dict[str, Any]] = []
         readiness = {item.backend: item for item in self.agents.backend_readiness()}
         for project in self.projects.list():
+            attempts_by_task: dict[str, list[Any]] = defaultdict(list)
+            for attempt in self.agents.list_attempts(project.id):
+                attempts_by_task[attempt.task_id].append(attempt)
+            patches_by_task: dict[str, list[Any]] = defaultdict(list)
+            for patch in self.agents.list_patches(project.id):
+                patches_by_task[patch.task_id].append(patch)
+            approvals_by_task: dict[str, list[Any]] = defaultdict(list)
+            for approval in self.agents.list_approvals(project.id):
+                approvals_by_task[approval.task_id].append(approval)
+            agent_base = self.projects.path_for(project) / "agents"
             for task in self.agents.list_tasks(project.id):
-                result_paths = sorted(
-                    (self.projects.path_for(project) / "agents" / "results").glob(
-                        f"{task.id}-*.yaml"
-                    )
-                )
+                result_paths = sorted((agent_base / "results").glob(f"{task.id}-*.yaml"))
                 results = [read_yaml_mapping(path) for path in result_paths]
-                attempts = self.agents.list_attempts(project.id, task.id)
                 attempt_payloads = []
-                for attempt in attempts:
+                for attempt in attempts_by_task[task.id]:
                     payload = attempt.model_dump(mode="json")
                     if attempt.verification_report_id:
                         payload["verification_report"] = self.agents.get_verification(
                             project.id, attempt.verification_report_id
                         ).model_dump(mode="json")
                     attempt_payloads.append(payload)
-                patches = self.agents.list_patches(project.id, task.id)
-                approvals = [
-                    item
-                    for item in self.agents.list_approvals(project.id)
-                    if item.task_id == task.id
-                ]
-                events = self.agents.events(project.id, task.id)
+                patches = patches_by_task[task.id]
+                approvals = approvals_by_task[task.id]
+                event_path = agent_base / "events" / f"{task.id}.jsonl"
+                events = self.agents.events(project.id, task.id) if event_path.is_file() else []
                 context = None
                 if task.context_bundle_id:
                     context = self.agents.get_context(
@@ -849,7 +862,11 @@ class ResearchWorkbench:
                 )
         return tasks
 
-    def evidence_graph(self, *, project_id: str | None = None) -> dict[str, Any]:
+    def evidence_graph(
+        self, *, project_id: str | None = None, limit: int = 1_000
+    ) -> dict[str, Any]:
+        if not 50 <= limit <= 5_000:
+            raise ValueError("Evidence Graph limit must be between 50 and 5,000 nodes.")
         nodes: dict[str, dict[str, Any]] = {}
         edges: list[dict[str, Any]] = []
 
@@ -1126,7 +1143,23 @@ class ResearchWorkbench:
                 for item in edges
                 if item["source"] in connected and item["target"] in connected
             ]
-        return {"nodes": list(nodes.values()), "edges": edges}
+        all_nodes = sorted(nodes.values(), key=lambda item: str(item["id"]))
+        total_nodes = len(all_nodes)
+        selected_nodes = all_nodes[:limit]
+        selected_ids = {str(item["id"]) for item in selected_nodes}
+        selected_edges = [
+            item
+            for item in edges
+            if item["source"] in selected_ids and item["target"] in selected_ids
+        ][: limit * 4]
+        return {
+            "nodes": selected_nodes,
+            "edges": selected_edges,
+            "total_nodes": total_nodes,
+            "total_edges": len(edges),
+            "truncated": total_nodes > len(selected_nodes) or len(edges) > len(selected_edges),
+            "limit": limit,
+        }
 
     def _validated_files(self, directory: Path, model: type[Any]) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []

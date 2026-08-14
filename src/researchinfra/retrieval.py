@@ -22,7 +22,7 @@ from researchinfra.application.storage import SafeWorkspacePaths
 from researchinfra.documents import DocumentStore
 from researchinfra.indexing import WorkspaceIndex
 from researchinfra.model_registry import ModelRegistry, ModelRegistryError
-from researchinfra.models.adapters import redact_sensitive_text
+from researchinfra.models.adapters import provider_class, redact_sensitive_text
 from researchinfra.models.base import ModelProviderConfigurationError, ModelProviderResult
 from researchinfra.models.dispatcher import ModelDispatcher
 from researchinfra.schemas import (
@@ -227,6 +227,26 @@ class OllamaEmbeddingProvider:
         return validated
 
 
+class ConfiguredAdapterEmbeddingProvider:
+    """Expose any embedding-capable built-in adapter to the retrieval cache."""
+
+    def __init__(self, config: ModelProviderConfig) -> None:
+        self.config = config
+        self.provider_id = config.id
+        self.adapter = provider_class(config.provider)(config)
+        status = self.adapter.status()  # type: ignore[attr-defined]
+        configured_model = config.parameters.get("embedding_model")
+        self.model = str(configured_model or status.get("model") or config.model or "")
+        configured_dimensions = config.parameters.get("embedding_dimensions")
+        self.dimensions = int(configured_dimensions) if configured_dimensions else None
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        vectors = self.adapter.embed(list(texts))
+        validated = _validate_vectors(vectors, expected=len(texts))
+        _validate_configured_dimension(validated, self.dimensions)
+        return validated
+
+
 def resolve_embedding_provider(workspace: str | Path) -> EmbeddingProvider | None:
     """Resolve an explicitly configured embedding provider without exposing credentials."""
 
@@ -242,6 +262,8 @@ def resolve_embedding_provider(workspace: str | Path) -> EmbeddingProvider | Non
         return OpenAICompatibleEmbeddingProvider(config)
     if config.provider == "ollama":
         return OllamaEmbeddingProvider(config)
+    if config.provider in {"litellm", "openrouter", "vllm"}:
+        return ConfiguredAdapterEmbeddingProvider(config)
     raise SemanticUnavailableError(
         f"Provider `{config.provider}` does not expose an embedding adapter. "
         "Keyword search remains available."

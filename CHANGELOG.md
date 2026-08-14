@@ -7,6 +7,30 @@ layout changes explicit.
 
 ## Unreleased
 
+No unreleased changes yet.
+
+## 0.2.0 - 2026-08-14
+
+- Add a typed extension SDK with an independently versioned 1.0 plugin API,
+  installed entry-point discovery, compatibility and failure isolation, separate
+  non-secret configuration scopes, CLI/Workbench management, and deterministic
+  importer/model+embedding/checker/venue reference plugins.
+- Add executable OpenAI-compatible, Anthropic, OpenRouter, Ollama, vLLM, and
+  LiteLLM adapters with explicit chat, structured output, embeddings, streaming,
+  and usage capability metadata.
+- Add a local stdio MCP server with stable bounded resources, paginated canonical
+  object reads, hybrid search, proposal-only mutations, path/size validation, and
+  preserved human approval and experiment-execution boundaries.
+- Add ordered workspace schema migration with preview, backup, reports,
+  idempotence, newer-version protection, and interrupted-operation recovery.
+- Add a read-only workspace doctor, hash-manifested portable backup/restore with
+  traversal and secret exclusions, generated large-workspace benchmark harness,
+  direct contained project lookup, batched agent-state reads, bounded Evidence Graph
+  queries, and scalable collection rendering.
+- Add a fully gated GitHub Release workflow with wheel/sdist inspection,
+  checksums, and GitHub Release assets; PyPI publication remains unconfigured
+  until external Trusted Publishing is available.
+
 - Add a durable research-agent runtime with backward-compatible typed DAG
   tasks, dependency scheduling, bounded provenance-bearing context bundles,
   immutable attempt history, restart reconciliation, cancellation, retries,

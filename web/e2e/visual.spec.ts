@@ -107,7 +107,7 @@ test("changed semantic surfaces visual and accessibility matrix", async ({ page 
 
   await page.goto("/settings")
   await expect(page.getByRole("heading", { name: "Semantic evidence index" })).toBeVisible()
-  await captureMatrix(page, testInfo, "semantic-settings")
+  await captureMatrix(page, testInfo, "platform-settings")
   await expectAccessible(page)
 
   await page.goto(`/projects/${projectId}?tab=experiments`)
@@ -141,5 +141,26 @@ test("changed semantic surfaces visual and accessibility matrix", async ({ page 
   await page.getByRole("button", { name: "History" }).click()
   await expect(page.getByRole("heading", { name: "Task and attempt history" })).toBeVisible()
   await captureMatrix(page, testInfo, "agents-history")
+  await expectAccessible(page)
+
+  await page.request.post("/api/v1/launcher/switch")
+  await page.goto("/")
+  await page.getByLabel("Workspace path").fill(`${root}/large-workspace`)
+  await page.getByRole("button", { name: "Open workspace" }).click()
+  await expect(page.getByRole("button", { name: "Switch workspace" })).toBeVisible()
+
+  await page.goto("/library?type=sources")
+  await expect(page.getByRole("button", { name: /Load 100 more/ })).toBeVisible()
+  await captureMatrix(page, testInfo, "large-library")
+  await expectAccessible(page)
+
+  await page.goto("/search?q=synthetic&mode=keyword")
+  await expect(page.getByText(/Synthetic benchmark/).first()).toBeVisible()
+  await captureMatrix(page, testInfo, "large-search")
+  await expectAccessible(page)
+
+  await page.goto("/agents")
+  await expect(page.getByRole("button", { name: /Load 100 more/ })).toBeVisible()
+  await captureMatrix(page, testInfo, "large-agents")
   await expectAccessible(page)
 })

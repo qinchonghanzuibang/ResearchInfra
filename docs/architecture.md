@@ -163,15 +163,18 @@ or integrated code without the corresponding service boundary and approval.
 Unsafe paths, refs, dependency cycles, stale hashes, cross-task approvals,
 secret-like context, and non-loopback execution are rejected.
 
-## Extension Points
+## Extension platform and MCP boundary
 
-- Add schema-specific file readers and writers under the package without
-  changing workspace layout.
-- Add concrete model providers by subclassing `ModelProvider`.
-- Add agent runners by subclassing `AgentBackend` and declaring honest
-  capabilities while preserving the runtime attempt and approval contract.
-- Add workspace-local skills as `skills/<category>/<skill-name>.yaml` plus an
-  optional Markdown prompt template.
-- Add venue templates under `templates/venues/<venue>/`.
-- Add new result, claim, paper-check, or venue-profile adapters while preserving
-  the project-local registry layout and explicit verification states.
+Installed Python distributions extend the product through the independently
+versioned `researchinfra.plugins` entry-point API. Importers, model/embedding
+providers, agent and experiment backends, venue packs, checkers, and skill packs
+declare a manifest, typed configuration schema, compatibility range, and honest
+capabilities. Loading is isolated per entry point. Enable switches and user settings
+stay in OS preferences; ordinary workspace settings may use
+`.researchinfra/extensions.yaml`; credential values remain in environment/external
+credential systems. Workspace-local Python is never imported automatically.
+
+The stdio MCP adapter is another application-service client, not an alternate data
+layer. Reads are object-scoped and bounded. Scientifically consequential writes create
+reviewable tasks or patches and retain the core claim, paper, agent, experiment, path,
+and remote-execution approval gates. See [Extensions](extensions.md) and [MCP](mcp.md).

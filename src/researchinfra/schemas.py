@@ -1827,7 +1827,9 @@ class AgentBackendConfig(ResearchInfraModel):
 class WorkspaceConfig(ResearchInfraModel):
     """Top-level ResearchInfra workspace configuration."""
 
-    schema_version: str = "0.1"
+    model_config = ConfigDict(extra="allow", validate_assignment=True)
+
+    schema_version: str = "0.2"
     name: str = Field(..., min_length=1)
     description: str | None = None
     created_at: datetime = Field(default_factory=utc_now)

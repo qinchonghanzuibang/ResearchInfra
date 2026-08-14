@@ -99,13 +99,14 @@ export function AgentsPage() {
 
   const action = useMutation({
     mutationFn: ({ path, body }: { path: string; body?: unknown }) => api<ObjectResponse<unknown>>(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
-    onSuccess: async () => {
+    onMutate: () => {
       setConfirmed(false)
+      setMessage("")
+    },
+    onSuccess: () => {
       setMessage("Action recorded. Canonical state changes remain behind their declared gate.")
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["agents"] }),
-        queryClient.invalidateQueries({ queryKey: ["agent-approvals"] }),
-      ])
+      void queryClient.invalidateQueries({ queryKey: ["agents"] })
+      void queryClient.invalidateQueries({ queryKey: ["agent-approvals"] })
     },
   })
 
@@ -153,12 +154,13 @@ function TabButton({ active, onClick, icon, label, count }: { active: boolean; o
 }
 
 function QueueView({ tasks, allTasks, selected, search, statusFilter, onSearch, onStatusFilter, onSelect, inspector }: { tasks: AgentTask[]; allTasks: AgentTask[]; selected?: AgentTask; search: string; statusFilter: string; onSearch: (value: string) => void; onStatusFilter: (value: string) => void; onSelect: (task: AgentTask) => void; inspector: ReactNode }) {
+  const [visibleCount, setVisibleCount] = useState(100)
   const counts = allTasks.reduce<Record<string, number>>((result, task) => ({ ...result, [task.status]: (result[task.status] ?? 0) + 1 }), {})
   return <div className="agents-layout">
     <section className="agent-queue" aria-label="Agent task queue">
       <div className="agent-queue-toolbar"><label><Search size={14} /><input aria-label="Search agent tasks" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Search tasks" /></label><select aria-label="Filter agent status" value={statusFilter} onChange={(event) => onStatusFilter(event.target.value)}><option value="all">All task states</option>{["ready", "blocked", "running", "waiting_for_human", "needs_review", "failed", "completed", "queued"].map((status) => <option value={status} key={status}>{status.replaceAll("_", " ")} ({counts[status] ?? 0})</option>)}</select></div>
       <div className="agent-queue-summary">{tasks.length} visible task{tasks.length === 1 ? "" : "s"}<span>priority ordered</span></div>
-      {tasks.length ? tasks.map((task) => <TaskRow key={`${task.project_id}-${task.id}`} task={task} selected={selected?.id === task.id} onClick={() => onSelect(task)} />) : <EmptyState title="Queue is clear" detail="No task matches this status and search filter." />}
+      {tasks.length ? <div data-testid="paginated-agent-queue">{tasks.slice(0, visibleCount).map((task) => <TaskRow key={`${task.project_id}-${task.id}`} task={task} selected={selected?.id === task.id} onClick={() => onSelect(task)} />)}{tasks.length > visibleCount && <button className="button secondary section-button" onClick={() => setVisibleCount((value) => value + 100)}>Load 100 more · {tasks.length - visibleCount} remaining</button>}</div> : <EmptyState title="Queue is clear" detail="No task matches this status and search filter." />}
     </section>
     {inspector}
   </div>

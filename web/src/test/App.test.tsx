@@ -8,7 +8,7 @@ describe("application shell and dashboard states", () => {
   it("renders persistent navigation and an actionable dashboard", async () => {
     mockApi((path) => {
       if (path.endsWith("/launcher/status")) return jsonResponse({ item: { launcher_enabled: true, switching_enabled: true, selected: { name: "Demo Lab", path: "/workspace" }, recent: [] } })
-      if (path.endsWith("/workspace")) return jsonResponse({ name: "Demo Lab", schema_version: "1", package_version: "0.1.0", workspace_path: "/workspace" })
+      if (path.endsWith("/workspace")) return jsonResponse({ name: "Demo Lab", schema_version: "1", package_version: "0.2.0", workspace_path: "/workspace" })
       if (path.endsWith("/diagnostics")) return jsonResponse({ item: { index: { state: "ready" }, warnings: [] } })
       if (path.endsWith("/dashboard")) return jsonResponse(dashboard)
       if (path.endsWith("/onboarding")) return jsonResponse({ item: { completed: true, show: false, empty: false, steps: [] } })
@@ -27,7 +27,7 @@ describe("application shell and dashboard states", () => {
     let rejectDashboard: ((reason?: unknown) => void) | undefined
     mockApi((path) => {
       if (path.endsWith("/launcher/status")) return jsonResponse({ item: { launcher_enabled: true, switching_enabled: true, selected: { name: "Demo Lab", path: "/workspace" }, recent: [] } })
-      if (path.endsWith("/workspace")) return jsonResponse({ name: "Demo Lab", schema_version: "1", package_version: "0.1.0", workspace_path: "/workspace" })
+      if (path.endsWith("/workspace")) return jsonResponse({ name: "Demo Lab", schema_version: "1", package_version: "0.2.0", workspace_path: "/workspace" })
       if (path.endsWith("/diagnostics")) return jsonResponse({ item: { index: { state: "ready" }, warnings: [] } })
       if (path.endsWith("/dashboard")) return new Promise((_resolve, reject) => { rejectDashboard = reject })
       if (path.endsWith("/onboarding")) return jsonResponse({ item: { completed: true, show: false, empty: false, steps: [] } })
