@@ -41,6 +41,58 @@ The default loopback server supports launcher recents and switching. A
 non-loopback `--host` requires both `--allow-remote` and `--workspace`, and
 disables launcher paths and switching.
 
+## Reproducible runs and results
+
+Local execution is an explicit debugging action and uses argv after `--`:
+
+```bash
+researchinfra run start --workspace /tmp/ri-demo --project project-demo \
+  --experiment experiment-demo --cwd . --run-id run-debug --wait --yes -- \
+  python train.py --seed 1
+researchinfra run status run-debug --workspace /tmp/ri-demo --project project-demo
+researchinfra run logs run-debug --workspace /tmp/ri-demo --project project-demo
+researchinfra run import metrics.jsonl --run-id run-imported \
+  --workspace /tmp/ri-demo --project project-demo --experiment experiment-demo --yes
+researchinfra run compare run-debug run-imported --workspace /tmp/ri-demo --project project-demo
+researchinfra result analyze --workspace /tmp/ri-demo --project project-demo \
+  --id analysis-score --title "Seed scores" --metric score --run run-debug
+researchinfra result table --workspace /tmp/ri-demo --project project-demo \
+  --analysis analysis-score --id table-score --title "Seed scores"
+researchinfra result figure --workspace /tmp/ri-demo --project project-demo \
+  --analysis analysis-score --id figure-score --title "Seed scores" --type errorbar
+```
+
+Run launch records Git, configuration, Conda/Python/hardware provenance, stdout,
+stderr, metrics, and artifacts. JSON, JSONL, CSV, YAML, TensorBoard, W&B, and
+MLflow adapters are also available through the typed API and Workbench; remote
+services are optional and credentials are never stored in workspace records.
+
+## Remote execution
+
+Profiles are OS-user preferences. Prefer an SSH config alias so ProxyJump,
+agents, keychains, and hardware keys continue to work:
+
+```bash
+researchinfra remote profile-add --id lab --name "GPU lab" --host gpu-lab \
+  --scheduler slurm --repository-root /home/me/project \
+  --conda-environment project-exp --partition gpu --gres gpu:a100:1
+researchinfra remote test lab --workspace /tmp/ri-demo
+researchinfra remote inspect lab --workspace /tmp/ri-demo --project project-demo
+researchinfra remote submit --profile lab --workspace /tmp/ri-demo \
+  --project project-demo --experiment experiment-demo --run-id run-a100 --yes -- \
+  python train.py --seed 1
+researchinfra remote status run-a100 --workspace /tmp/ri-demo --project project-demo
+researchinfra remote logs run-a100 --workspace /tmp/ri-demo --project project-demo
+researchinfra remote artifacts run-a100 --workspace /tmp/ri-demo --project project-demo
+researchinfra remote fetch run-a100 artifact-run-a100-remote-0001 \
+  --workspace /tmp/ri-demo --project project-demo --yes
+```
+
+`remote status` is restart-safe. Slurm commands run on the login node over SSH,
+not on the local workstation. ResearchInfra never synchronizes Git or downloads
+all checkpoints automatically; metric refresh and artifact fetch name the exact
+remote path or artifact.
+
 ## Imports
 
 Import commands share the preview, duplicate, storage, extraction, batch, and

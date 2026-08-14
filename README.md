@@ -53,6 +53,10 @@ chatbot dashboard, or a second source of truth.
   project-local context, experiment, draft, agent, and review directories.
 - Experiment planning registries, draft outline/section scaffolds, and agent
   task specs that preserve evidence and human approval gates.
+- A reproducible experiment workbench with guarded local debugging, remote-first
+  OpenSSH/Slurm execution, durable Git/config/environment provenance, bounded
+  logs, artifact manifests, structured metrics, seed aggregation, conservative
+  comparisons, and analysis-grounded tables and figures.
 - Model provider registry commands for listing providers, setting task-specific
   defaults, and checking readiness without printing secrets.
 - Result, table, figure, and claim registries that trace values back to run IDs
@@ -178,6 +182,28 @@ planning, claim, result, and submission commands remain provider-free.
 Every workspace command validates `.researchinfra/workspace.yaml` before it
 reads or writes research state. Run `researchinfra init <workspace>` first; a
 typoed workspace path will fail rather than create a partial workspace.
+
+### Reproducible and remote-first experiments
+
+Canonical run state remains under each project in `experiments/`; remote GPU
+checkpoints can remain on the server as hashed references. Remote profiles live
+in OS user preferences and contain host aliases and paths, never keys,
+passwords, tokens, or cloud credentials. The Workbench compares local and
+remote Git state before submission and never synchronizes or commits code.
+
+Direct SSH and remote Slurm jobs run independently after the local Workbench
+closes. Reopening the project reconciles the durable scheduler job ID, remote
+PID, manifest, logs, metrics, and artifact metadata. Local execution is
+available as an explicitly confirmed debugging path. TensorBoard, W&B, MLflow,
+JSON, JSONL, CSV, and YAML imports are previewed before canonical mutation;
+W&B and MLflow remain optional external sources rather than sources of truth.
+
+Analyses select exact run IDs and record fingerprints, grouping, aggregation,
+and comparison assumptions. Generated Markdown/CSV/LaTeX tables retain
+cell-level contributors; matplotlib line, bar, scatter, and error-bar figures
+retain their recipe and output hash. When an input changes, downstream
+analysis, table, figure, claim, and draft references are marked for review
+instead of silently rewriting scientific prose.
 
 ### First No-API-Key Walkthrough
 

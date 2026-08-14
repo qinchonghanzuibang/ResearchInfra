@@ -357,6 +357,7 @@ def _object_type(object_id: str, relative_path: str) -> str:
         "experiment-": "experiment",
         "run-": "run",
         "metric-": "metric",
+        "analysis-": "analysis",
         "table-": "table",
         "figure-": "figure",
         "claim-": "claim",
@@ -369,6 +370,20 @@ def _object_type(object_id: str, relative_path: str) -> str:
         return "draft"
     if "/paper/" in f"/{relative_path}":
         return "draft"
+    if "/experiments/analyses/" in f"/{relative_path}":
+        return "analysis"
+    if "/experiments/groups/" in f"/{relative_path}":
+        return "run_group"
+    if "/experiments/runs/" in f"/{relative_path}" or relative_path.endswith(
+        "/experiments/run_registry.yaml"
+    ):
+        return "run"
+    if "/experiments/" in f"/{relative_path}":
+        return "experiment"
+    if "/tables/" in f"/{relative_path}":
+        return "table"
+    if "/figures/" in f"/{relative_path}":
+        return "figure"
     return "file"
 
 

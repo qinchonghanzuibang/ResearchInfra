@@ -6,7 +6,7 @@ import { jsonResponse, mockApi, renderWithApp } from "./test-utils"
 
 describe("settings redaction", () => {
   it("shows readiness without credential values", async () => {
-    mockApi((path) => path.endsWith("/settings") ? jsonResponse({ item: {
+    mockApi((path) => path.endsWith("/remote-profiles") ? jsonResponse({ items: [], total: 0 }) : path.endsWith("/settings") ? jsonResponse({ item: {
       name: "Demo", workspace_path: "/workspace", schema_version: "1", package_version: "0.1.0",
       model_providers: [{ id: "openai-compatible", provider: "openai", model: "demo", enabled: true }],
       agent_backends: [{ id: "manual", backend: "manual", enabled: true, configured: true }],

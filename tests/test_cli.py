@@ -52,6 +52,38 @@ def test_cli_ui_rejects_accidental_public_binding(tmp_path, capsys) -> None:  # 
     assert "Refusing a non-loopback bind" in capsys.readouterr().err
 
 
+def test_cli_remote_profile_lifecycle_is_secret_free(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
+    config = tmp_path / "preferences"
+    code = run(
+        [
+            "remote",
+            "profile-add",
+            "--id",
+            "gpu-lab",
+            "--name",
+            "GPU Lab",
+            "--host",
+            "gpu-cluster",
+            "--scheduler",
+            "slurm",
+            "--repository-root",
+            "/home/researcher/project",
+            "--conda-environment",
+            "project-exp",
+            "--config-dir",
+            str(config),
+        ]
+    )
+    assert code == 0
+    assert "gpu-cluster" in capsys.readouterr().out
+    assert run(["remote", "profiles", "--config-dir", str(config)]) == 0
+    output = capsys.readouterr().out
+    assert "project-exp" in output
+    assert "private_key" not in output
+    assert run(["remote", "profile-delete", "gpu-lab", "--config-dir", str(config)]) == 0
+    assert "Deleted remote profile" in capsys.readouterr().out
+
+
 def test_cli_init_creates_workspace(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
     workspace = tmp_path / "my-research"
 

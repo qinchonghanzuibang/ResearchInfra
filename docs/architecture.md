@@ -40,6 +40,15 @@ authentication, and provider-specific assumptions.
 12. **Import services** own analysis, normalization, duplicate decisions,
     streaming storage, durable work state, extraction, and index refresh. Both
     CLI and HTTP adapters invoke this layer directly.
+13. **Experiment tracking** writes an atomic run registry plus per-run YAML,
+    logs, config snapshots, metrics, artifact manifests, run groups, and
+    analyses. Tables and figures depend on analysis fingerprints, so derived
+    outputs can be checked for staleness.
+14. **Execution backends** share one run/provenance contract. Local execution
+    is a guarded debugging backend. The remote-first backend sends bounded JSON
+    through the system OpenSSH client; a fixed remote agent invokes direct
+    processes or Slurm with argv, writes a manifest, and returns structured
+    status. SSH credentials remain in OpenSSH/agent/keychain state.
 
 ## Workbench data flow
 
@@ -99,6 +108,13 @@ so remote binding requires the explicit CLI guard and an explicit workspace.
 Launcher mode, switching, recents, and local path responses are disabled for
 remote binding. Normal API responses use workspace-relative paths, redact
 provider details, and never return credential values.
+
+Execution and remote-profile routes are disabled on non-loopback bindings.
+Launch, cancellation, and artifact materialization require explicit
+confirmation; project paths are resolved against approved roots including
+symlinks; environment secrets and Git remote credentials are redacted; log
+reads and remote transfers are bounded. Git capture is read-only and never
+commits, pushes, or synchronizes source.
 
 The v1 execution bridge is intentionally narrow. Manual task runs print
 instructions and write result files. Shell task runs execute only

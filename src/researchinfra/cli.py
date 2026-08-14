@@ -33,6 +33,7 @@ from researchinfra.documents import (
     DocumentNotFoundError,
     DocumentStore,
 )
+from researchinfra.experiment_tracking import ExperimentTracker, ExperimentTrackingError
 from researchinfra.imports import (
     ImportBatchNotFoundError,
     ImportLimitError,
@@ -45,8 +46,14 @@ from researchinfra.model_registry import MODEL_TASKS, ModelRegistry, ModelRegist
 from researchinfra.models.base import ModelProviderConfigurationError, ModelProviderRequestError
 from researchinfra.models.dispatcher import ModelDispatcher, task_for_skill_category
 from researchinfra.readings import ReadingError, ReadingService
+from researchinfra.remote_execution import (
+    RemoteExecutionError,
+    RemoteExecutionService,
+    RemoteProfileStore,
+)
 from researchinfra.results import ResultRegistry
 from researchinfra.retrieval import RetrievalError, SemanticEvidenceEngine
+from researchinfra.schemas import RemoteExecutionProfile
 from researchinfra.skills import READING_MODES, SkillError, SkillNotFoundError, SkillRunner
 from researchinfra.sources import SourceNotFoundError, SourceRegistry, SourceRegistryError
 from researchinfra.submission import SubmissionService
@@ -502,6 +509,152 @@ def build_parser() -> argparse.ArgumentParser:
         help="Metric as name=value. Repeat for multiple metrics.",
     )
 
+    run_parser = subparsers.add_parser("run", help="Execute and inspect reproducible runs.")
+    run_subparsers = run_parser.add_subparsers(dest="run_command", required=True)
+    run_start = run_subparsers.add_parser("start", help="Launch a confirmed local argv command.")
+    run_start.add_argument("--project", required=True)
+    run_start.add_argument("--experiment", required=True)
+    run_start.add_argument("--workspace", required=True)
+    run_start.add_argument("--cwd", required=True, help="Project-relative working directory.")
+    run_start.add_argument("--run-id")
+    run_start.add_argument("--name")
+    run_start.add_argument("--seed", type=int)
+    run_start.add_argument("--config", action="append", default=[])
+    run_start.add_argument("--metrics", action="append", default=[])
+    run_start.add_argument("--artifact", action="append", default=[])
+    run_start.add_argument("--wait", action="store_true")
+    run_start.add_argument("--capture-patch", action="store_true")
+    run_start.add_argument("--yes", action="store_true")
+    run_start.add_argument("argv", nargs=argparse.REMAINDER, help="Command argv after `--`.")
+
+    run_status = run_subparsers.add_parser("status", help="Show one canonical run.")
+    run_status.add_argument("run_id")
+    run_status.add_argument("--project", required=True)
+    run_status.add_argument("--workspace", required=True)
+
+    run_logs = run_subparsers.add_parser("logs", help="Tail or search bounded run logs.")
+    run_logs.add_argument("run_id")
+    run_logs.add_argument("--project", required=True)
+    run_logs.add_argument("--workspace", required=True)
+    run_logs.add_argument("--stream", choices=("stdout", "stderr"), default="stdout")
+    run_logs.add_argument("--limit", type=int, default=200)
+    run_logs.add_argument("--search")
+
+    run_cancel = run_subparsers.add_parser("cancel", help="Cancel a running local process group.")
+    run_cancel.add_argument("run_id")
+    run_cancel.add_argument("--project", required=True)
+    run_cancel.add_argument("--workspace", required=True)
+    run_cancel.add_argument("--yes", action="store_true")
+
+    run_import = run_subparsers.add_parser("import", help="Preview or import a metric file.")
+    run_import.add_argument("path")
+    run_import.add_argument("--run-id", required=True)
+    run_import.add_argument("--project", required=True)
+    run_import.add_argument("--experiment", required=True)
+    run_import.add_argument("--workspace", required=True)
+    run_import.add_argument("--map", action="append", default=[], metavar="FIELD=COLUMN")
+    run_import.add_argument("--artifact", action="append", default=[])
+    run_import.add_argument("--yes", action="store_true")
+
+    run_compare = run_subparsers.add_parser("compare", help="Compare run provenance and values.")
+    run_compare.add_argument("run_ids", nargs="+")
+    run_compare.add_argument("--project", required=True)
+    run_compare.add_argument("--workspace", required=True)
+
+    remote_parser = subparsers.add_parser(
+        "remote", help="Manage secret-free remote profiles and server-first runs."
+    )
+    remote_subparsers = remote_parser.add_subparsers(dest="remote_command", required=True)
+    remote_profiles = remote_subparsers.add_parser("profiles", help="List remote profiles.")
+    remote_profiles.add_argument("--config-dir")
+    remote_add = remote_subparsers.add_parser("profile-add", help="Add or update a profile.")
+    remote_add.add_argument("--id", required=True)
+    remote_add.add_argument("--name", required=True)
+    remote_add.add_argument("--host", required=True)
+    remote_add.add_argument("--username")
+    remote_add.add_argument("--port", type=int)
+    remote_add.add_argument("--scheduler", choices=("ssh", "slurm"), default="ssh")
+    remote_add.add_argument("--repository-root", required=True)
+    remote_add.add_argument("--working-directory")
+    remote_add.add_argument("--conda-environment")
+    remote_add.add_argument("--partition")
+    remote_add.add_argument("--account")
+    remote_add.add_argument("--qos")
+    remote_add.add_argument("--gres")
+    remote_add.add_argument("--config-dir")
+    remote_delete = remote_subparsers.add_parser("profile-delete", help="Delete a profile.")
+    remote_delete.add_argument("profile_id")
+    remote_delete.add_argument("--config-dir")
+    remote_test = remote_subparsers.add_parser("test", help="Test a profile connection.")
+    remote_test.add_argument("profile_id")
+    remote_test.add_argument("--workspace", required=True)
+    remote_test.add_argument("--config-dir")
+    remote_inspect = remote_subparsers.add_parser(
+        "inspect", help="Compare local and remote Git/environment state."
+    )
+    remote_inspect.add_argument("profile_id")
+    remote_inspect.add_argument("--project", required=True)
+    remote_inspect.add_argument("--workspace", required=True)
+    remote_inspect.add_argument("--config-dir")
+    remote_submit = remote_subparsers.add_parser(
+        "submit", help="Submit a reviewed direct SSH or remote Slurm run."
+    )
+    remote_submit.add_argument("--profile", required=True)
+    remote_submit.add_argument("--project", required=True)
+    remote_submit.add_argument("--experiment", required=True)
+    remote_submit.add_argument("--workspace", required=True)
+    remote_submit.add_argument("--run-id")
+    remote_submit.add_argument("--name")
+    remote_submit.add_argument("--seed", type=int)
+    remote_submit.add_argument("--metrics", action="append", default=[])
+    remote_submit.add_argument("--artifact", action="append", default=[])
+    remote_submit.add_argument("--slurm", action="append", default=[], metavar="KEY=VALUE")
+    remote_submit.add_argument("--config-dir")
+    remote_submit.add_argument("--yes", action="store_true")
+    remote_submit.add_argument("argv", nargs=argparse.REMAINDER, help="Command argv after `--`.")
+    remote_status = remote_subparsers.add_parser("status", help="Reconcile one remote run.")
+    remote_status.add_argument("run_id")
+    remote_status.add_argument("--project", required=True)
+    remote_status.add_argument("--workspace", required=True)
+    remote_status.add_argument("--config-dir")
+    remote_logs = remote_subparsers.add_parser("logs", help="Read a bounded remote log tail.")
+    remote_logs.add_argument("run_id")
+    remote_logs.add_argument("--project", required=True)
+    remote_logs.add_argument("--workspace", required=True)
+    remote_logs.add_argument("--stream", choices=("stdout", "stderr"), default="stdout")
+    remote_logs.add_argument("--limit", type=int, default=200)
+    remote_logs.add_argument("--search")
+    remote_logs.add_argument("--config-dir")
+    remote_cancel = remote_subparsers.add_parser("cancel", help="Cancel a remote run.")
+    remote_cancel.add_argument("run_id")
+    remote_cancel.add_argument("--project", required=True)
+    remote_cancel.add_argument("--workspace", required=True)
+    remote_cancel.add_argument("--config-dir")
+    remote_cancel.add_argument("--yes", action="store_true")
+    remote_artifacts = remote_subparsers.add_parser(
+        "artifacts", help="Refresh the remote artifact manifest."
+    )
+    remote_artifacts.add_argument("run_id")
+    remote_artifacts.add_argument("--project", required=True)
+    remote_artifacts.add_argument("--workspace", required=True)
+    remote_artifacts.add_argument("--config-dir")
+    remote_fetch = remote_subparsers.add_parser("fetch", help="Fetch one selected artifact.")
+    remote_fetch.add_argument("run_id")
+    remote_fetch.add_argument("artifact_id")
+    remote_fetch.add_argument("--project", required=True)
+    remote_fetch.add_argument("--workspace", required=True)
+    remote_fetch.add_argument("--max-bytes", type=int, default=100 * 1024 * 1024)
+    remote_fetch.add_argument("--config-dir")
+    remote_fetch.add_argument("--yes", action="store_true")
+    remote_metrics = remote_subparsers.add_parser(
+        "refresh-metrics", help="Refresh explicitly selected remote metric data."
+    )
+    remote_metrics.add_argument("run_id")
+    remote_metrics.add_argument("remote_path")
+    remote_metrics.add_argument("--project", required=True)
+    remote_metrics.add_argument("--workspace", required=True)
+    remote_metrics.add_argument("--config-dir")
+
     result_parser = subparsers.add_parser("result", help="Inspect project results.")
     result_subparsers = result_parser.add_subparsers(dest="result_command", required=True)
     result_list = result_subparsers.add_parser("list", help="List run-grounded results.")
@@ -510,6 +663,38 @@ def build_parser() -> argparse.ArgumentParser:
     result_summary = result_subparsers.add_parser("summarize", help="Write result summary.")
     result_summary.add_argument("--project", required=True, help="Project id or slug.")
     result_summary.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+
+    result_analyze = result_subparsers.add_parser(
+        "analyze", help="Create a durable selected-run analysis."
+    )
+    result_analyze.add_argument("--project", required=True)
+    result_analyze.add_argument("--workspace", required=True)
+    result_analyze.add_argument("--id", required=True)
+    result_analyze.add_argument("--title", required=True)
+    result_analyze.add_argument("--metric", required=True)
+    result_analyze.add_argument("--run", action="append", required=True)
+    result_analyze.add_argument("--group-by", action="append", default=[])
+
+    result_table = result_subparsers.add_parser(
+        "table", help="Generate Markdown, CSV, and LaTeX from an analysis."
+    )
+    result_table.add_argument("--project", required=True)
+    result_table.add_argument("--workspace", required=True)
+    result_table.add_argument("--analysis", required=True)
+    result_table.add_argument("--id", required=True)
+    result_table.add_argument("--title", required=True)
+
+    result_figure = result_subparsers.add_parser(
+        "figure", help="Generate a provenance-bearing matplotlib figure."
+    )
+    result_figure.add_argument("--project", required=True)
+    result_figure.add_argument("--workspace", required=True)
+    result_figure.add_argument("--analysis", required=True)
+    result_figure.add_argument("--id", required=True)
+    result_figure.add_argument("--title", required=True)
+    result_figure.add_argument(
+        "--type", choices=("line", "bar", "scatter", "errorbar"), default="errorbar"
+    )
 
     table_parser = subparsers.add_parser("table", help="Create project tables.")
     table_subparsers = table_parser.add_subparsers(dest="table_command", required=True)
@@ -624,7 +809,12 @@ def _run(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code or 0)
 
-    if args.command and args.command not in {"init", "ui"}:
+    workspace_free_remote = args.command == "remote" and args.remote_command in {
+        "profiles",
+        "profile-add",
+        "profile-delete",
+    }
+    if args.command and args.command not in {"init", "ui"} and not workspace_free_remote:
         workspace = getattr(args, "workspace", None)
         if not isinstance(workspace, str) or not workspace.strip():
             return _error("`--workspace` must not be empty.", code=2)
@@ -691,6 +881,12 @@ def _run(argv: Sequence[str] | None = None) -> int:
     if args.command == "experiment":
         return _run_experiment(args)
 
+    if args.command == "run":
+        return _run_run(args)
+
+    if args.command == "remote":
+        return _run_remote(args)
+
     if args.command == "result":
         return _run_result(args)
 
@@ -750,6 +946,7 @@ def _run_ui(args: argparse.Namespace) -> int:
     if args.reload:
         os.environ["RESEARCHINFRA_WORKSPACE"] = str(args.workspace or "")
         os.environ["RESEARCHINFRA_LAUNCHER_ENABLED"] = "1" if _is_loopback_host(args.host) else "0"
+        os.environ["RESEARCHINFRA_EXECUTION_ENABLED"] = "1" if _is_loopback_host(args.host) else "0"
         uvicorn.run(
             "researchinfra.web.dev:create_app_from_env",
             factory=True,
@@ -762,6 +959,7 @@ def _run_ui(args: argparse.Namespace) -> int:
             create_app(
                 args.workspace,
                 launcher_enabled=_is_loopback_host(args.host),
+                execution_enabled=_is_loopback_host(args.host),
                 preferences_dir=os.environ.get("RESEARCHINFRA_PREFERENCES_DIR") or None,
             ),
             host=args.host,
@@ -1454,7 +1652,144 @@ def _run_experiment(args: argparse.Namespace) -> int:
     return _error("experiment requires a subcommand: plan, list, or add-run", code=2)
 
 
+def _run_remote(args: argparse.Namespace) -> int:
+    """Manage remote profiles and reconcile server-first experiment runs."""
+
+    store = RemoteProfileStore(args.config_dir)
+    try:
+        if args.remote_command == "profiles":
+            print(json.dumps([item.model_dump(mode="json") for item in store.list()], indent=2))
+            return 0
+        if args.remote_command == "profile-add":
+            item = store.save(
+                RemoteExecutionProfile(
+                    id=args.id,
+                    name=args.name,
+                    host=args.host,
+                    username=args.username,
+                    port=args.port,
+                    scheduler=args.scheduler,
+                    remote_repository_root=args.repository_root,
+                    remote_working_directory_template=args.working_directory,
+                    conda_environment=args.conda_environment,
+                    default_partition=args.partition,
+                    default_account=args.account,
+                    default_qos=args.qos,
+                    default_resources={"gres": args.gres} if args.gres else {},
+                )
+            )
+            print(json.dumps(item.model_dump(mode="json"), indent=2))
+            return 0
+        if args.remote_command == "profile-delete":
+            store.delete(args.profile_id)
+            print(f"Deleted remote profile: {args.profile_id}")
+            return 0
+
+        service = RemoteExecutionService(args.workspace, profile_store=store)
+        if args.remote_command == "test":
+            value = service.test_connection(args.profile_id)
+        elif args.remote_command == "inspect":
+            value = service.inspect(project_id=args.project, profile_id=args.profile_id)
+        elif args.remote_command == "submit":
+            argv = list(args.argv)
+            if argv and argv[0] == "--":
+                argv = argv[1:]
+            value = service.submit(
+                project_id=args.project,
+                experiment_id=args.experiment,
+                profile_id=args.profile,
+                argv=argv,
+                confirmed=args.yes,
+                run_id=args.run_id,
+                name=args.name,
+                seed=args.seed,
+                metrics_paths=args.metrics,
+                artifact_paths=args.artifact,
+                slurm_options=_parse_mapping(args.slurm),
+            )
+        elif args.remote_command == "status":
+            value = service.reconcile(args.project, args.run_id)
+        elif args.remote_command == "logs":
+            value = service.logs(
+                args.project,
+                args.run_id,
+                stream=args.stream,
+                limit=args.limit,
+                query=args.search,
+            )
+        elif args.remote_command == "cancel":
+            value = service.cancel(args.project, args.run_id, confirmed=args.yes)
+        elif args.remote_command == "artifacts":
+            value = service.list_artifacts(args.project, args.run_id)
+        elif args.remote_command == "fetch":
+            value = service.fetch_artifact(
+                args.project,
+                args.run_id,
+                args.artifact_id,
+                confirmed=args.yes,
+                max_bytes=args.max_bytes,
+            )
+        elif args.remote_command == "refresh-metrics":
+            value = service.refresh_metrics(args.project, args.run_id, remote_path=args.remote_path)
+        else:
+            return _error("unknown remote command", code=2)
+        if isinstance(value, list):
+            payload = [
+                item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+                for item in value
+            ]
+        else:
+            payload = value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+        print(json.dumps(payload, indent=2))
+        return 0
+    except (RemoteExecutionError, ValidationError) as exc:
+        return _error(str(exc), code=2)
+
+
 def _run_result(args: argparse.Namespace) -> int:
+    tracker = ExperimentTracker(args.workspace)
+    if args.result_command == "analyze":
+        try:
+            analysis = tracker.create_analysis(
+                project_id=args.project,
+                analysis_id=args.id,
+                title=args.title,
+                run_ids=args.run,
+                metric=args.metric,
+                grouping=args.group_by,
+            )
+        except ExperimentTrackingError as exc:
+            return _error(str(exc), code=2)
+        print(json.dumps(analysis.model_dump(mode="json"), indent=2))
+        return 0
+
+    if args.result_command == "table":
+        try:
+            table = tracker.generate_table(
+                project_id=args.project,
+                analysis_id=args.analysis,
+                table_id=args.id,
+                title=args.title,
+            )
+        except ExperimentTrackingError as exc:
+            return _error(str(exc), code=2)
+        print(json.dumps(table.model_dump(mode="json"), indent=2))
+        return 0
+
+    if args.result_command == "figure":
+        try:
+            figure = tracker.generate_figure(
+                project_id=args.project,
+                analysis_id=args.analysis,
+                figure_id=args.id,
+                title=args.title,
+                plot_type=args.type,
+            )
+        except ExperimentTrackingError as exc:
+            return _error(str(exc), code=2)
+        print(json.dumps(figure.model_dump(mode="json"), indent=2))
+        return 0
+
     service = ResultRegistry(args.workspace)
     if args.result_command == "list":
         try:
@@ -1481,6 +1816,79 @@ def _run_result(args: argparse.Namespace) -> int:
         return 0
 
     return _error("result requires a subcommand: list or summarize", code=2)
+
+
+def _run_run(args: argparse.Namespace) -> int:
+    tracker = ExperimentTracker(args.workspace)
+    try:
+        if args.run_command == "start":
+            argv = list(args.argv)
+            if argv and argv[0] == "--":
+                argv = argv[1:]
+            item = tracker.launch(
+                project_id=args.project,
+                experiment_id=args.experiment,
+                argv=argv,
+                working_directory=args.cwd,
+                confirmed=args.yes,
+                run_id=args.run_id,
+                name=args.name,
+                seed=args.seed,
+                config_files=args.config,
+                metrics_paths=args.metrics,
+                artifact_paths=args.artifact,
+                capture_patch=args.capture_patch,
+                wait=args.wait,
+            )
+            print(json.dumps(item.model_dump(mode="json"), indent=2))
+            return 0
+        if args.run_command == "status":
+            item = tracker.get_run(args.project, args.run_id)
+            print(json.dumps(item.model_dump(mode="json"), indent=2))
+            return 0
+        if args.run_command == "logs":
+            item = tracker.log_lines(
+                args.project,
+                args.run_id,
+                stream=args.stream,
+                limit=args.limit,
+                query=args.search,
+            )
+            print(json.dumps(item, indent=2))
+            return 0
+        if args.run_command == "cancel":
+            item = tracker.cancel(args.project, args.run_id, confirmed=args.yes)
+            print(json.dumps(item.model_dump(mode="json"), indent=2))
+            return 0
+        if args.run_command == "import":
+            mapping = _parse_mapping(args.map)
+            if args.yes:
+                item = tracker.import_run_file(
+                    project_id=args.project,
+                    experiment_id=args.experiment,
+                    path=args.path,
+                    run_id=args.run_id,
+                    confirmed=True,
+                    mapping=mapping or None,
+                    artifact_paths=args.artifact,
+                )
+                print(json.dumps(item.model_dump(mode="json"), indent=2))
+            else:
+                item = tracker.preview_run_file(
+                    project_id=args.project,
+                    experiment_id=args.experiment,
+                    path=args.path,
+                    mapping=mapping or None,
+                )
+                print(json.dumps(item, indent=2))
+            return 0
+        if args.run_command == "compare":
+            item = tracker.compare_runs(args.project, args.run_ids)
+            print(json.dumps(item, indent=2))
+            return 0
+    except ExperimentTrackingError as exc:
+        return _error(str(exc), code=2)
+    return _error("run requires start, status, logs, cancel, import, or compare", code=2)
 
 
 def _run_table(args: argparse.Namespace) -> int:
@@ -1654,6 +2062,18 @@ def _parse_metrics(values: list[str]) -> dict[str, object]:
             raise WorkflowError(f"Metric name is empty: {value}")
         metrics[name] = _parse_metric_value(raw.strip())
     return metrics
+
+
+def _parse_mapping(values: list[str]) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for value in values:
+        if "=" not in value:
+            raise ExperimentTrackingError(f"Mapping must use field=column: {value}")
+        field, column = (part.strip() for part in value.split("=", 1))
+        if not field or not column:
+            raise ExperimentTrackingError(f"Mapping must use non-empty field=column: {value}")
+        mapping[field] = column
+    return mapping
 
 
 def _parse_metric_value(value: str) -> object:

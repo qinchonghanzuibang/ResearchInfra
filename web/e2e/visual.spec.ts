@@ -37,6 +37,7 @@ async function expectAccessible(page: import("@playwright/test").Page) {
 }
 
 test("changed semantic surfaces visual and accessibility matrix", async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
   await page.request.post("/api/v1/launcher/switch")
   await page.goto("/")
   await page.getByLabel("Workspace path").fill(`${root}/visual-workspace`)
@@ -88,5 +89,20 @@ test("changed semantic surfaces visual and accessibility matrix", async ({ page 
   await page.goto("/settings")
   await expect(page.getByRole("heading", { name: "Semantic evidence index" })).toBeVisible()
   await captureMatrix(page, testInfo, "semantic-settings")
+  await expectAccessible(page)
+
+  await page.goto(`/projects/${projectId}?tab=experiments`)
+  await expect(page.getByText("Remote A100 seed 1")).toBeVisible()
+  await page.getByText("Remote A100 seed 1").click()
+  await captureMatrix(page, testInfo, "experiment-runs-inspector")
+  await expectAccessible(page)
+  for (const mode of ["overview", "launch", "compare", "coverage", "analysis"]) {
+    await page.getByRole("button", { name: mode }).click()
+    await captureMatrix(page, testInfo, `experiment-${mode}`)
+    await expectAccessible(page)
+  }
+  await page.getByRole("tab", { name: "results" }).click()
+  await expect(page.getByRole("alert").getByText("Evidence changed — verification required.")).toBeVisible()
+  await captureMatrix(page, testInfo, "experiment-results-stale")
   await expectAccessible(page)
 })

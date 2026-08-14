@@ -86,7 +86,7 @@ class WorkbenchSession:
             _require_supported_schema(config.schema_version)
             if not os.access(workspace, os.R_OK | os.W_OK):
                 raise WorkspaceError("The workspace is not readable and writable by this user.")
-            workbench = ResearchWorkbench(workspace)
+            workbench = ResearchWorkbench(workspace, user_config_dir=self.preferences.config_dir)
             workbench.index.ensure_fresh()
         except PermissionError as exc:
             raise WorkspaceError("Permission denied while opening the workspace.") from exc
