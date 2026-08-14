@@ -440,12 +440,151 @@ class AgentRunRequest(BaseModel):
 
 class PaperPackageRequest(BaseModel):
     venue: str | None = None
-    phase: Literal["draft", "anonymous", "camera-ready", "arxiv"] = "draft"
+    phase: Literal[
+        "draft",
+        "anonymous",
+        "anonymous_submission",
+        "rebuttal",
+        "camera-ready",
+        "camera_ready",
+        "arxiv",
+    ] = "draft"
     confirmed: bool = False
 
 
 class PaperInitRequest(BaseModel):
     venue: str = Field(min_length=1)
+
+
+class PaperUpdateRequest(BaseModel):
+    title: str | None = None
+    short_title: str | None = None
+    abstract: str | None = None
+    venue_profile_id: str | None = None
+    paper_authors: list[dict[str, Any]] | None = None
+    affiliations: list[dict[str, Any]] | None = None
+    anonymous: bool | None = None
+    bibliography: list[str] | None = None
+    figures: list[str] | None = None
+    tables: list[str] | None = None
+    claims: list[str] | None = None
+    supplementary_material: list[str] | None = None
+
+    def changes(self) -> dict[str, Any]:
+        return self.model_dump(exclude_unset=True)
+
+
+class DraftPatchRequest(BaseModel):
+    target_file: str = Field(min_length=1)
+    action: Literal[
+        "draft_section",
+        "rewrite",
+        "expand_from_evidence",
+        "condense",
+        "related_work",
+        "experiment_description",
+        "result_paragraph",
+        "limitations",
+        "rebuttal",
+        "manual",
+    ]
+    instruction: str | None = None
+    target_section_id: str | None = None
+    start_char: int | None = Field(default=None, ge=0)
+    end_char: int | None = Field(default=None, ge=0)
+    grounding_evidence_ids: list[str] = Field(default_factory=list)
+    grounding_claim_ids: list[str] = Field(default_factory=list)
+    grounding_experiment_ids: list[str] = Field(default_factory=list)
+    grounding_citation_keys: list[str] = Field(default_factory=list)
+    concern_ids: list[str] = Field(default_factory=list)
+    proposed_text: str | None = None
+
+
+class CitationCreateRequest(BaseModel):
+    source_id: str = Field(min_length=1)
+    key: str | None = None
+
+
+class CitationInsertRequest(BaseModel):
+    target_file: str = Field(min_length=1)
+    key: str = Field(min_length=1)
+    offset: int = Field(ge=0)
+    expected_hash: str = Field(min_length=64, max_length=64)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class PaperArtifactInsertRequest(BaseModel):
+    kind: Literal["table", "figure"]
+    object_id: str = Field(min_length=1)
+    target_file: str = Field(min_length=1)
+    offset: int = Field(ge=0)
+    expected_hash: str = Field(min_length=64, max_length=64)
+    caption: str | None = None
+
+
+class PaperSnapshotRequest(BaseModel):
+    phase: Literal["anonymous_submission", "rebuttal", "camera_ready", "arxiv"]
+    confirmed: bool = False
+
+
+class PaperPhaseRequest(BaseModel):
+    phase: Literal[
+        "drafting",
+        "internal_review",
+        "anonymous_submission",
+        "rebuttal",
+        "revision",
+        "camera_ready",
+        "arxiv",
+        "archived",
+    ]
+    confirmed: bool = False
+
+
+class ReviewPreviewRequest(BaseModel):
+    reviewer_label: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=500_000)
+    source_format: Literal["text", "markdown", "json"] = "text"
+
+
+class ReviewImportRequest(BaseModel):
+    reviewer_label: str = Field(min_length=1)
+    overall_review: str = Field(min_length=1, max_length=500_000)
+    source_format: Literal["text", "markdown", "json"] = "text"
+    accepted_concerns: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+
+
+class ReviewConcernUpdateRequest(BaseModel):
+    text: str | None = None
+    category: str | None = None
+    severity: Literal["note", "minor", "major", "blocking"] | None = None
+    priority: int | None = Field(default=None, ge=0, le=3)
+    status: (
+        Literal[
+            "open",
+            "investigating",
+            "experiment_required",
+            "revision_required",
+            "answered",
+            "resolved",
+            "intentionally_not_changed",
+        ]
+        | None
+    ) = None
+    section_id: str | None = None
+    claim_ids: list[str] | None = None
+    experiment_ids: list[str] | None = None
+    evidence_ids: list[str] | None = None
+    planned_action: str | None = None
+    response: str | None = None
+    resolved: bool | None = None
+
+    def changes(self) -> dict[str, Any]:
+        return self.model_dump(exclude_unset=True)
+
+
+class VenueProfileImportRequest(BaseModel):
+    source_path: str = Field(min_length=1)
 
 
 class GraphNode(BaseModel):

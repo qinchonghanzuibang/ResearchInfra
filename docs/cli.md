@@ -497,13 +497,37 @@ researchinfra paper package \
   --workspace /tmp/ri-demo \
   --venue arxiv \
   --arxiv
+researchinfra paper snapshot \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo \
+  --phase anonymous_submission \
+  --yes
+researchinfra submission check \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo
+researchinfra submission package \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo \
+  --phase camera_ready \
+  --yes
+researchinfra review import \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo \
+  --reviewer "Reviewer 1" \
+  --file projects/grounded-evaluation-study/reviews/reviewer-1.md
+researchinfra review status \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo
 ```
 
 Supported placeholders are `acl`, `iclr`, `neurips`, `icml`, and `arxiv`.
 Checks look for missing sections, missing citations, broken references, missing
 results, unsupported claims, anonymous/camera-ready metadata issues, and local
 LaTeX tools. Build fails gracefully with setup instructions if `latexmk` or
-`pdflatex` is unavailable.
+`pdflatex` is unavailable. Snapshot and package creation require explicit
+confirmation. Review import previews untrusted text by default; `--accept-all`
+makes all previewed concerns canonical only after inspection. See the
+[paper workspace guide](paper-workspace.md) for lifecycle and security details.
 
 ## Agent Tasks
 

@@ -18,7 +18,7 @@ function writeProjectDraft() {
   const script = [
     "import sys",
     "from pathlib import Path",
-    "path = Path(sys.argv[1]) / 'projects' / 'semantic-evidence-study' / 'draft' / 'outline.md'",
+    "path = Path(sys.argv[1]) / 'projects' / 'semantic-evidence-study' / 'paper' / 'arxiv' / 'main.md'",
     "path.write_text('Evidence links improve auditability by 12%. No benchmark result is reported. A human must verify both statements.', encoding='utf-8')",
   ].join("; ")
   if (process.env.CI) execFileSync("python", ["-c", script, workspace])
@@ -64,6 +64,10 @@ test("semantic retrieval, grounding, claim review, extraction, and comparison", 
   await page.getByLabel("Project title").fill("Semantic Evidence Study")
   await page.getByRole("button", { name: "Create project", exact: true }).click()
   await expect(page.getByText("Semantic Evidence Study").first()).toBeVisible()
+  const initializedPaper = await page.request.post(`/api/v1/projects/${projectId}/paper/init`, {
+    data: { venue: "arxiv" },
+  })
+  expect(initializedPaper.ok()).toBeTruthy()
   writeProjectDraft()
 
   const evidence = (await (await page.request.get("/api/v1/evidence")).json()).items[0]
@@ -112,7 +116,7 @@ test("semantic retrieval, grounding, claim review, extraction, and comparison", 
   await page.getByRole("button", { name: "Attach reviewed suggestion" }).first().click()
   await expectAccessible(page)
 
-  await page.goto(`/projects/${projectId}?tab=draft`)
+  await page.goto(`/projects/${projectId}?tab=paper`)
   await page.getByRole("button", { name: "Extract candidate claims" }).click()
   await expect(page.getByText("Nothing becomes canonical until you accept it.")).toBeVisible()
   await page.getByRole("button", { name: "Accept claim" }).first().click()

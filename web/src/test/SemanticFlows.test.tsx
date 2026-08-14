@@ -137,14 +137,14 @@ describe("semantic evidence product flows", () => {
     const draft = { id: "outline", title: "Outline", relative_path: "projects/demo/draft/outline.md", format: "md", content_hash: "a".repeat(64), modified_at: "2026-08-06T00:00:00Z" }
     const candidate = { id: "candidate-1", project_id: "project-demo", source_draft: draft.relative_path, start_char: 0, end_char: 32, original_text: "Evidence links remain inspectable.", candidate_text: "Evidence links remain inspectable.", claim_type: "qualitative", extraction_model: "test", extracted_at: "2026-08-06T00:00:00Z" }
     const fetchMock = mockApi((path, init) => {
-      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: { ...projectDetail, drafts: [draft] } })
+      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: { ...projectDetail, paper_workspace: { ...projectDetail.paper_workspace, source_files: [draft], sections: [{ id: "section-outline", title: "Outline", level: 1, relative_path: draft.relative_path, start_char: 0, end_char: 32, content_hash: "b".repeat(64) }] } } })
       if (path.includes("/drafts/file?") && !init?.method) return jsonResponse({ item: { content: candidate.original_text, content_hash: draft.content_hash } })
       if (path.endsWith("/claims/extract") && init?.method === "POST") return jsonResponse({ items: [candidate], total: 1 })
       if (path.endsWith("/claims/accept") && init?.method === "POST") return jsonResponse({ item: { id: "claim-1", text: candidate.candidate_text } })
       throw new Error(`Unexpected request: ${path}`)
     })
     const user = userEvent.setup()
-    renderWithApp(<Routes><Route path="/projects/:projectId" element={<ProjectPage />} /></Routes>, "/projects/project-demo?tab=draft")
+    renderWithApp(<Routes><Route path="/projects/:projectId" element={<ProjectPage />} /></Routes>, "/projects/project-demo?tab=paper")
 
     await user.click(await screen.findByRole("button", { name: "Extract candidate claims" }))
     expect(await screen.findByText("Nothing becomes canonical until you accept it.")).toBeInTheDocument()

@@ -49,6 +49,12 @@ authentication, and provider-specific assumptions.
     through the system OpenSSH client; a fixed remote agent invokes direct
     processes or Slurm with argv, writes a manifest, and returns structured
     status. SSH credentials remain in OpenSSH/agent/keychain state.
+15. **The paper workspace** keeps Markdown, LaTeX, BibTeX, and `paper.yaml`
+    canonical while recording section identities, evidence-constrained patch
+    proposals, claim/draft mappings, citations, asset occurrences, reviews,
+    revisions, checks, builds, and submission snapshots in project-local files.
+    Generated packages are strict allowlists of fingerprinted source material;
+    they never become an alternate source of truth.
 
 ## Workbench data flow
 
@@ -71,8 +77,23 @@ claims, drafts, and textual result artifacts. Embedding rows include provider,
 model, dimensions, content hash, and timestamp. Missing or stale embeddings
 never disable keyword search. Assistant generation receives retrieved units,
 must return structured citation IDs, and is rejected if it cites an ID outside
-that retrieval context. Conversation context helps retrieval but is never
-treated as evidence.
+    that retrieval context. Conversation context helps retrieval but is never
+    treated as evidence.
+
+Paper mutations use the same containment, symlink, optimistic-hash, and atomic
+replace boundaries as draft editing. Assisted writing returns a bounded patch
+whose grounding IDs must already exist in the workspace; only an explicit
+accept action changes prose. Missing, ambiguous, numeric, or stale evidence is
+preserved as a visible verification state. Citation, table, and figure
+occurrences point back to canonical sources or experiment artifacts.
+
+Reviewer text is previewed as untrusted input before selected concerns become
+canonical. Concerns can link to sections, claims, experiments, and accepted
+revisions. Submission phase changes are explicit state transitions. Snapshots
+fingerprint the reviewed boundary and Git commit, while packaging applies a
+fixed allowlist and excludes credentials, caches, repository internals, and
+unsafe paths. LaTeX builds use fixed argv and are disabled by the API on remote
+bindings.
 
 ## Import data flow
 
@@ -131,5 +152,5 @@ files silently.
 - Add workspace-local skills as `skills/<category>/<skill-name>.yaml` plus an
   optional Markdown prompt template.
 - Add venue templates under `templates/venues/<venue>/`.
-- Add richer result/claim/paper services while preserving the project-local
-  registry layout.
+- Add new result, claim, paper-check, or venue-profile adapters while preserving
+  the project-local registry layout and explicit verification states.

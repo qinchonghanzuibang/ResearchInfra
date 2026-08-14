@@ -97,6 +97,13 @@ outputs, constraints, `safe_commands`, verification commands, and suggested
 backend. Shell execution can use only commands already present in
 `safe_commands` and still requires explicit approval.
 
+`PaperSection`, `DraftPatch`, `ClaimDraftLink`, `CitationRecord`,
+`VenueProfile`, `PaperCheckReport`, `PaperBuildRecord`, `SubmissionSnapshot`,
+`PaperReview`, `ReviewConcern`, and `RevisionRecord` extend the file-first paper
+lifecycle. `TableRecord` and `FigureRecord` also retain draft occurrences and
+accepted fingerprints. These records point to canonical prose and scientific
+state; they do not move paper text into a database.
+
 `WorkspaceConfig` includes model provider placeholders and a `model_defaults`
 map for task-specific defaults such as `reading`, `writing`, `reasoning`, and
 `cheap`. Credentials should not be stored in config files.

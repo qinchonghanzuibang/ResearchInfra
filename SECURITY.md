@@ -23,3 +23,17 @@ then, public issues must contain only a request for a private channel.
 Do not commit API keys, tokens, passwords, private datasets, or confidential
 review materials. Provider credentials should be supplied through environment
 variables or caller-managed secret stores.
+
+## Paper, Review, And Submission Safety
+
+Paper edits use contained workspace-relative paths, approved text suffixes,
+atomic writes, and expected content hashes. Reviewer text is untrusted data and
+is rendered without raw HTML execution. LaTeX builds use fixed `latexmk` or
+`pdflatex` argument vectors and are unavailable through non-local execution
+exposure.
+
+Submission packages use an explicit file allowlist, reject symlinks and path
+escapes, and exclude `.git`, environment/credential files, caches, datasets,
+and checkpoints. Package creation always requires explicit confirmation. A
+generated check report or package does not certify anonymity, scientific
+correctness, venue compliance, acceptance, or arXiv acceptance.

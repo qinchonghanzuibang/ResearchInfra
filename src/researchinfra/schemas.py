@@ -36,6 +36,12 @@ EvidenceKind = Literal[
     "claim",
     "project",
     "agent_task",
+    "paper_section",
+    "citation",
+    "review",
+    "review_concern",
+    "submission_snapshot",
+    "draft_patch",
 ]
 
 
@@ -46,6 +52,47 @@ class EvidenceLink(ResearchInfraModel):
     ref: str = Field(..., min_length=1)
     note: str | None = None
     relationship: Literal["supports", "partial", "contradicts", "related"] | None = None
+
+
+PaperPhase = Literal[
+    "drafting",
+    "internal_review",
+    "anonymous_submission",
+    "rebuttal",
+    "revision",
+    "camera_ready",
+    "arxiv",
+    "archived",
+]
+
+
+class PaperAffiliation(ResearchInfraModel):
+    """An author affiliation kept separate so anonymity checks can use explicit identities."""
+
+    id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    address: str | None = None
+
+
+class PaperAuthor(ResearchInfraModel):
+    """Submission author metadata that is never inferred from prose."""
+
+    name: str = Field(..., min_length=1)
+    email: str | None = None
+    affiliation_ids: list[str] = Field(default_factory=list)
+    orcid: str | None = None
+
+
+class PaperSection(ResearchInfraModel):
+    """A stable best-effort section identity parsed from canonical Markdown or LaTeX."""
+
+    id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    level: int = Field(default=1, ge=1)
+    relative_path: str = Field(..., min_length=1)
+    start_char: int = Field(ge=0)
+    end_char: int = Field(ge=0)
+    content_hash: str = Field(..., min_length=64, max_length=64)
 
 
 class Paper(ResearchInfraModel):
@@ -64,6 +111,22 @@ class Paper(ResearchInfraModel):
     tags: list[str] = Field(default_factory=list)
     summary: str | None = None
     notes: str | None = None
+    project_id: str | None = None
+    short_title: str | None = None
+    abstract: str | None = None
+    sections: list[PaperSection] = Field(default_factory=list)
+    venue_profile_id: str | None = None
+    phase: PaperPhase | None = None
+    paper_authors: list[PaperAuthor] = Field(default_factory=list)
+    affiliations: list[PaperAffiliation] = Field(default_factory=list)
+    anonymous: bool = False
+    bibliography: list[str] = Field(default_factory=list)
+    figures: list[str] = Field(default_factory=list)
+    tables: list[str] = Field(default_factory=list)
+    claims: list[str] = Field(default_factory=list)
+    supplementary_material: list[str] = Field(default_factory=list)
+    submission_snapshots: list[str] = Field(default_factory=list)
+    source_files: list[str] = Field(default_factory=list)
 
 
 SourceType = Literal["paper", "blog", "repo", "note", "web", "unknown"]
@@ -880,6 +943,8 @@ class TableRecord(ResearchInfraModel):
     stale: bool = False
     stale_reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    draft_occurrences: list[dict[str, Any]] = Field(default_factory=list)
+    accepted_fingerprint: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -901,6 +966,10 @@ class FigureRecord(ResearchInfraModel):
     stale: bool = False
     stale_reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    caption: str | None = None
+    generation_recipe: dict[str, Any] = Field(default_factory=dict)
+    draft_occurrences: list[dict[str, Any]] = Field(default_factory=list)
+    accepted_artifact_hash: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -998,12 +1067,274 @@ class Draft(ResearchInfraModel):
     title: str = Field(..., min_length=1)
     project_id: str | None = None
     venue: str | None = None
-    status: Literal["outline", "drafting", "internal_review", "submitted", "archived"] = "outline"
+    status: Literal[
+        "outline",
+        "drafting",
+        "internal_review",
+        "anonymous_submission",
+        "rebuttal",
+        "revision",
+        "camera_ready",
+        "arxiv",
+        "submitted",
+        "archived",
+    ] = "outline"
     sections: list[str] = Field(default_factory=list)
     claims: list[str] = Field(default_factory=list)
     evidence: list[EvidenceLink] = Field(default_factory=list)
     path: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
+
+
+DraftPatchStatus = Literal[
+    "proposed", "accepted", "rejected", "superseded", "insufficient_evidence"
+]
+
+
+class DraftPatch(ResearchInfraModel):
+    """Durable, reviewable proposal for an assisted paper edit."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    target_file: str = Field(..., min_length=1)
+    target_section_id: str | None = None
+    start_char: int = Field(ge=0)
+    end_char: int = Field(ge=0)
+    original_hash: str = Field(..., min_length=64, max_length=64)
+    original_text: str
+    proposed_text: str
+    action: Literal[
+        "draft_section",
+        "rewrite",
+        "expand_from_evidence",
+        "condense",
+        "related_work",
+        "experiment_description",
+        "result_paragraph",
+        "limitations",
+        "rebuttal",
+        "manual",
+    ]
+    instruction: str | None = None
+    model_provider: str
+    grounding_evidence_ids: list[str] = Field(default_factory=list)
+    grounding_claim_ids: list[str] = Field(default_factory=list)
+    grounding_experiment_ids: list[str] = Field(default_factory=list)
+    grounding_citation_keys: list[str] = Field(default_factory=list)
+    concern_ids: list[str] = Field(default_factory=list)
+    generated_at: datetime = Field(default_factory=utc_now)
+    status: DraftPatchStatus = "proposed"
+    decided_at: datetime | None = None
+    uncertainty: str | None = None
+
+
+class ClaimDraftLink(ResearchInfraModel):
+    """First-class mapping from one canonical claim into paper prose."""
+
+    claim_id: str = Field(..., min_length=1)
+    draft_file: str = Field(..., min_length=1)
+    section_id: str | None = None
+    start_char: int | None = Field(default=None, ge=0)
+    end_char: int | None = Field(default=None, ge=0)
+    claim_wording: str = Field(..., min_length=1)
+    matched_text: str | None = None
+    match_status: Literal["exact", "diverged", "missing"] = "missing"
+    evidence_status: Literal[
+        "supported", "partial", "missing", "contradicted", "needs_human_verification"
+    ] = "missing"
+    numeric_status: Literal["match", "mismatch", "ambiguous", "missing"] = "missing"
+    stale: bool = False
+    stale_reasons: list[str] = Field(default_factory=list)
+    checked_at: datetime = Field(default_factory=utc_now)
+
+
+class CitationOccurrence(ResearchInfraModel):
+    """One parsed in-text citation and its nearby context."""
+
+    relative_path: str = Field(..., min_length=1)
+    section_id: str | None = None
+    start_char: int = Field(ge=0)
+    end_char: int = Field(ge=0)
+    context: str
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class CitationRecord(ResearchInfraModel):
+    """Citation registry entry grounded in an existing workspace source."""
+
+    key: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9:._+-]{0,127}$")
+    source_id: str = Field(..., min_length=1)
+    bibtex: str = Field(..., min_length=1)
+    doi: str | None = None
+    arxiv_id: str | None = None
+    title: str | None = None
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = Field(default=None, ge=0)
+    occurrences: list[CitationOccurrence] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class VenueProfile(ResearchInfraModel):
+    """Versioned, source-attributed paper and submission requirements."""
+
+    id: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    display_name: str = Field(..., min_length=1)
+    source: str = Field(..., min_length=1)
+    template_name: str | None = None
+    template_version: str | None = None
+    template_paths: list[str] = Field(default_factory=list)
+    anonymous_required: bool | None = None
+    page_limit: int | None = Field(default=None, ge=1)
+    references_count_toward_limit: bool | None = None
+    appendix_policy: str | None = None
+    supplementary_policy: str | None = None
+    checklist_requirements: list[str] = Field(default_factory=list)
+    required_sections: list[str] = Field(default_factory=list)
+    formatting_hints: list[str] = Field(default_factory=list)
+    submission_phases: list[PaperPhase] = Field(default_factory=list)
+    requirements_verified: bool = False
+
+
+PaperCheckStatus = Literal["pass", "warning", "error", "needs_human_verification", "unavailable"]
+
+
+class PaperCheckFinding(ResearchInfraModel):
+    """Navigable finding from the consolidated paper checker."""
+
+    id: str = Field(..., min_length=1)
+    category: Literal[
+        "Evidence",
+        "Claims",
+        "Experiments",
+        "Numbers",
+        "Citations",
+        "Tables",
+        "Figures",
+        "Structure",
+        "Terminology",
+        "Anonymity",
+        "Build",
+        "Venue",
+    ]
+    status: PaperCheckStatus
+    message: str = Field(..., min_length=1)
+    relative_path: str | None = None
+    section_id: str | None = None
+    object_id: str | None = None
+    start_char: int | None = Field(default=None, ge=0)
+
+
+class PaperCheckReport(ResearchInfraModel):
+    """One reproducible consolidated check result."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    paper_id: str = Field(..., min_length=1)
+    phase: PaperPhase
+    venue_profile_id: str
+    source_fingerprint: str = Field(..., min_length=64, max_length=64)
+    findings: list[PaperCheckFinding] = Field(default_factory=list)
+    generated_at: datetime = Field(default_factory=utc_now)
+
+
+class PaperBuildRecord(ResearchInfraModel):
+    """Fixed-command LaTeX build result with bounded diagnostics."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    source_file: str
+    tool: Literal["latexmk", "pdflatex", "unavailable"]
+    status: Literal["succeeded", "failed", "unavailable"]
+    command: list[str] = Field(default_factory=list)
+    log_path: str
+    pdf_path: str | None = None
+    pdf_sha256: str | None = None
+    duration_seconds: float = Field(ge=0)
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    built_at: datetime = Field(default_factory=utc_now)
+
+
+class SubmissionFileFingerprint(ResearchInfraModel):
+    """Small snapshot pointer; canonical content remains in normal source files."""
+
+    relative_path: str
+    sha256: str = Field(..., min_length=64, max_length=64)
+    size_bytes: int = Field(ge=0)
+    snapshot_copy: str | None = None
+
+
+class SubmissionSnapshot(ResearchInfraModel):
+    """Immutable-ish submission boundary with hashes for every selected component."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    paper_id: str = Field(..., min_length=1)
+    phase: Literal["anonymous_submission", "rebuttal", "camera_ready", "arxiv"]
+    venue_profile_id: str
+    source_files: list[SubmissionFileFingerprint] = Field(default_factory=list)
+    bibliography_fingerprint: str | None = None
+    figure_fingerprints: dict[str, str] = Field(default_factory=dict)
+    table_fingerprints: dict[str, str] = Field(default_factory=dict)
+    claim_fingerprints: dict[str, str] = Field(default_factory=dict)
+    check_report_id: str | None = None
+    check_fingerprint: str | None = None
+    generated_pdf: SubmissionFileFingerprint | None = None
+    git_commit: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ReviewConcern(ResearchInfraModel):
+    """Atomic, human-accepted reviewer concern with complete response provenance."""
+
+    id: str = Field(..., min_length=1)
+    reviewer_label: str = Field(..., min_length=1)
+    text: str = Field(..., min_length=1)
+    category: str = "general"
+    severity: Literal["note", "minor", "major", "blocking"] = "note"
+    priority: int = Field(default=3, ge=0, le=3)
+    status: Literal[
+        "open",
+        "investigating",
+        "experiment_required",
+        "revision_required",
+        "answered",
+        "resolved",
+        "intentionally_not_changed",
+    ] = "open"
+    section_id: str | None = None
+    claim_ids: list[str] = Field(default_factory=list)
+    experiment_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    planned_action: str | None = None
+    response: str | None = None
+    resolved: bool = False
+
+
+class PaperReview(ResearchInfraModel):
+    """Durable imported review without inferred reviewer identity."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    reviewer_label: str = Field(..., min_length=1)
+    overall_review: str
+    source_format: Literal["text", "markdown", "json"] = "text"
+    concerns: list[ReviewConcern] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class RevisionRecord(ResearchInfraModel):
+    """Accepted paper edit linked to a snapshot and/or reviewer concern."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    patch_id: str | None = None
+    relative_path: str
+    old_hash: str
+    new_hash: str
+    concern_ids: list[str] = Field(default_factory=list)
+    snapshot_id: str | None = None
+    accepted_at: datetime = Field(default_factory=utc_now)
 
 
 class ReviewComment(ResearchInfraModel):

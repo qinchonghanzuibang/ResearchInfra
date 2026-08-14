@@ -42,16 +42,16 @@ describe("project workbench", () => {
     ))
   })
 
-  it("surfaces optimistic draft conflicts with a reload action", async () => {
+  it("surfaces optimistic paper conflicts with a reload action", async () => {
     const draft = { id: "outline", title: "Outline", relative_path: "projects/demo/draft/outline.md", format: "md", content_hash: "a".repeat(64), modified_at: "2026-08-06T00:00:00Z" }
     mockApi((path, init) => {
-      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: { ...projectDetail, drafts: [draft] } })
+      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: { ...projectDetail, paper_workspace: { ...projectDetail.paper_workspace, source_files: [draft], sections: [{ id: "section-intro", title: "Introduction", level: 1, relative_path: draft.relative_path, start_char: 0, end_char: 10, content_hash: "b".repeat(64) }] } } })
       if (path.includes("/drafts/file?") && !init?.method) return jsonResponse({ item: { content: "# Original", content_hash: "a".repeat(64) } })
       if (path.includes("/drafts/file?") && init?.method === "PUT") return jsonResponse({ error: { code: "edit_conflict", message: "The file changed outside the workbench.", details: {} } }, 409)
       throw new Error(`Unexpected request: ${path}`)
     })
     const user = userEvent.setup()
-    renderProject("/projects/project-demo?tab=draft")
+    renderProject("/projects/project-demo?tab=paper")
 
     const editor = await screen.findByRole("textbox", { name: "Draft editor" })
     await user.clear(editor)
@@ -59,6 +59,71 @@ describe("project workbench", () => {
     await user.click(screen.getByRole("button", { name: "Save" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("External edit conflict")
     expect(screen.getByRole("button", { name: "Reload external version" })).toBeInTheDocument()
+  })
+
+  it("renders section navigation, grounded patch review, citation picker, assets, and checks", async () => {
+    const draft = { id: "paper-main", title: "main.md", relative_path: "projects/demo/paper/arxiv/main.md", format: "md", content_hash: "a".repeat(64), modified_at: "2026-08-06T00:00:00Z" }
+    const paperState = {
+      ...projectDetail.paper_workspace,
+      source_files: [draft],
+      sections: [{ id: "section-intro", title: "Introduction", level: 1, relative_path: draft.relative_path, start_char: 0, end_char: 20, content_hash: "b".repeat(64) }],
+      patches: [{ id: "patch-1", action: "manual", target_file: draft.relative_path, target_section_id: "section-intro", status: "proposed", original_text: "old", proposed_text: "new", diff: "-old\n+new" }],
+      citations: [{ key: "Demo2026", title: "Demo source", occurrences: [] }],
+      claim_links: [{ claim_id: "claim-1", draft_file: draft.relative_path, claim_wording: "Fixture claim", match_status: "diverged", evidence_status: "partial", numeric_status: "ambiguous", stale: false }],
+      checks: { id: "check-1", source_fingerprint: "c".repeat(64), findings: [{ id: "finding-1", category: "Claims", status: "needs_human_verification", message: "Claim wording diverged", relative_path: draft.relative_path, section_id: "section-intro" }] },
+    }
+    const fetchMock = mockApi((path, init) => {
+      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: { ...projectDetail, paper_workspace: paperState } })
+      if (path.includes("/drafts/file?") && !init?.method) return jsonResponse({ item: { content: "# Introduction\nFixture", content_hash: "a".repeat(64) } })
+      if (path.endsWith("/patches/patch-1/accept") && init?.method === "POST") return jsonResponse({ item: {} })
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const user = userEvent.setup()
+    renderProject("/projects/project-demo?tab=paper")
+    expect(await screen.findByRole("button", { name: "Introduction" })).toBeInTheDocument()
+    expect(screen.getByText("Patch review queue")).toBeInTheDocument()
+    expect(screen.getByText("Verification required")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "citations" }))
+    expect(screen.getByRole("heading", { name: "Citation picker" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "assets" }))
+    expect(screen.getByRole("heading", { name: "Tables and figures" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "checks" }))
+    expect(screen.getByText("Claim wording diverged")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Accept patch" }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/patches/patch-1/accept"), expect.objectContaining({ method: "POST" })))
+  })
+
+  it("previews editable review concerns before canonical import", async () => {
+    const fetchMock = mockApi((path, init) => {
+      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: projectDetail })
+      if (path.endsWith("/reviews/preview") && init?.method === "POST") return jsonResponse({ item: { candidates: [{ candidate_id: "candidate-1", text: "Clarify the fixture limitation.", severity: "minor", accepted: false }] } })
+      if (path.endsWith("/projects/project-demo/reviews") && init?.method === "POST") return jsonResponse({ item: { id: "review-1" } }, 201)
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const user = userEvent.setup()
+    renderProject("/projects/project-demo?tab=reviews")
+    const text = await screen.findByPlaceholderText("Paste manually exported reviewer feedback…")
+    await user.type(text, "- Clarify the fixture limitation.")
+    await user.click(screen.getByRole("button", { name: "Preview concerns" }))
+    expect(await screen.findByDisplayValue("Clarify the fixture limitation.")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Import accepted concerns" }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/projects/project-demo/reviews"), expect.objectContaining({ method: "POST" })))
+  })
+
+  it("requires explicit confirmation for submission snapshots", async () => {
+    const fetchMock = mockApi((path, init) => {
+      if (path.endsWith("/projects/project-demo") && !init?.method) return jsonResponse({ item: projectDetail })
+      if (path.endsWith("/paper/snapshots") && init?.method === "POST") return jsonResponse({ item: { id: "snapshot-1" } }, 201)
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const user = userEvent.setup()
+    renderProject("/projects/project-demo?tab=submission")
+    const create = await screen.findByRole("button", { name: "Create snapshot" })
+    expect(create).toBeDisabled()
+    await user.click(screen.getByRole("checkbox", { name: "I explicitly confirm this submission boundary" }))
+    expect(create).toBeEnabled()
+    await user.click(create)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/paper/snapshots"), expect.objectContaining({ method: "POST" })))
   })
 
   it("renders run provenance, guarded launch, comparison, analysis, and coverage", async () => {

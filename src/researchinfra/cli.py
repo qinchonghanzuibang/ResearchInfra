@@ -45,6 +45,7 @@ from researchinfra.imports import (
 from researchinfra.model_registry import MODEL_TASKS, ModelRegistry, ModelRegistryError
 from researchinfra.models.base import ModelProviderConfigurationError, ModelProviderRequestError
 from researchinfra.models.dispatcher import ModelDispatcher, task_for_skill_category
+from researchinfra.paper_workspace import PaperWorkspaceError, PaperWorkspaceService
 from researchinfra.readings import ReadingError, ReadingService
 from researchinfra.remote_execution import (
     RemoteExecutionError,
@@ -425,12 +426,68 @@ def build_parser() -> argparse.ArgumentParser:
     paper_package.add_argument("--venue", choices=VENUES)
     paper_phase = paper_package.add_mutually_exclusive_group()
     paper_phase.add_argument("--anonymous", action="store_true", help="Package anonymous draft.")
+    paper_phase.add_argument("--rebuttal", action="store_true", help="Package rebuttal revision.")
     paper_phase.add_argument(
         "--camera-ready",
         action="store_true",
         help="Package camera-ready files.",
     )
     paper_phase.add_argument("--arxiv", action="store_true", help="Package arXiv files.")
+    paper_package.add_argument(
+        "--yes", action="store_true", help="Explicitly confirm package creation."
+    )
+
+    paper_snapshot = paper_subparsers.add_parser(
+        "snapshot", help="Create a fingerprinted submission snapshot."
+    )
+    paper_snapshot.add_argument("--project", required=True, help="Project id or slug.")
+    paper_snapshot.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+    paper_snapshot.add_argument(
+        "--phase",
+        required=True,
+        choices=("anonymous_submission", "rebuttal", "camera_ready", "arxiv"),
+    )
+    paper_snapshot.add_argument("--yes", action="store_true", help="Confirm snapshot creation.")
+
+    review_parser = subparsers.add_parser("review", help="Import and inspect paper reviews.")
+    review_subparsers = review_parser.add_subparsers(dest="review_command", required=True)
+    review_import = review_subparsers.add_parser("import", help="Preview/import reviewer text.")
+    review_import.add_argument("--project", required=True, help="Project id or slug.")
+    review_import.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+    review_import.add_argument("--reviewer", required=True, help="Non-identifying reviewer label.")
+    review_import.add_argument(
+        "--file", required=True, help="Safe workspace text/Markdown/JSON path."
+    )
+    review_import.add_argument("--format", choices=("text", "markdown", "json"), default="text")
+    review_import.add_argument(
+        "--accept-all",
+        action="store_true",
+        help="Explicitly accept every previewed concern after inspection.",
+    )
+    review_status = review_subparsers.add_parser("status", help="List review concerns.")
+    review_status.add_argument("--project", required=True, help="Project id or slug.")
+    review_status.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+
+    submission_parser = subparsers.add_parser(
+        "submission", help="Check or package the evidence-constrained paper."
+    )
+    submission_subparsers = submission_parser.add_subparsers(
+        dest="submission_command", required=True
+    )
+    submission_check = submission_subparsers.add_parser("check", help="Run consolidated checks.")
+    submission_check.add_argument("--project", required=True)
+    submission_check.add_argument("--workspace", required=True)
+    submission_package = submission_subparsers.add_parser(
+        "package", help="Create a confirmed submission package."
+    )
+    submission_package.add_argument("--project", required=True)
+    submission_package.add_argument("--workspace", required=True)
+    submission_package.add_argument(
+        "--phase",
+        required=True,
+        choices=("anonymous_submission", "rebuttal", "camera_ready", "arxiv"),
+    )
+    submission_package.add_argument("--yes", action="store_true")
 
     idea_parser = subparsers.add_parser("idea", help="Generate research idea artifacts.")
     idea_subparsers = idea_parser.add_subparsers(dest="idea_command", required=True)
@@ -871,6 +928,12 @@ def _run(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "paper":
         return _run_paper(args)
+
+    if args.command == "review":
+        return _run_review(args)
+
+    if args.command == "submission":
+        return _run_submission(args)
 
     if args.command == "idea":
         return _run_idea(args)
@@ -1427,13 +1490,13 @@ def _run_model(args: argparse.Namespace) -> int:
 def _run_paper(args: argparse.Namespace) -> int:
     if args.paper_command == "init":
         try:
-            tex_path, metadata_path = SubmissionService(args.workspace).init(
-                args.project, venue=args.venue
+            paper = PaperWorkspaceService(args.workspace).initialize(
+                args.project, venue_profile_id=args.venue
             )
-        except WorkflowError as exc:
+        except (PaperWorkspaceError, WorkflowError) as exc:
             return _error(str(exc), code=2)
-        print(f"Initialized Paper: {tex_path}")
-        print(f"Metadata: {metadata_path}")
+        print(f"Initialized Paper: {paper.id}")
+        print(f"Sources: {', '.join(paper.source_files)}")
         return 0
 
     if args.paper_command == "build":
@@ -1461,18 +1524,37 @@ def _run_paper(args: argparse.Namespace) -> int:
         return 0
 
     if args.paper_command == "package":
+        confirmed = args.yes or any((args.anonymous, args.rebuttal, args.camera_ready, args.arxiv))
+        if not confirmed:
+            return _error("Submission packaging requires explicit confirmation.", code=2)
         try:
-            package_dir, zip_path = SubmissionService(args.workspace).package(
-                args.project,
-                venue=args.venue,
-                anonymous=args.anonymous,
-                camera_ready=args.camera_ready,
-                arxiv=args.arxiv,
-            )
+            if args.rebuttal:
+                package_dir, zip_path, _manifest = PaperWorkspaceService(
+                    args.workspace
+                ).create_package(args.project, phase="rebuttal", confirmed=True)
+            else:
+                package_dir, zip_path = SubmissionService(args.workspace).package(
+                    args.project,
+                    venue=args.venue,
+                    anonymous=args.anonymous,
+                    camera_ready=args.camera_ready,
+                    arxiv=args.arxiv,
+                )
         except WorkflowError as exc:
             return _error(str(exc), code=2)
         print(f"Package: {package_dir}")
         print(f"Archive: {zip_path}")
+        return 0
+
+    if args.paper_command == "snapshot":
+        try:
+            snapshot = PaperWorkspaceService(args.workspace).create_snapshot(
+                args.project, phase=args.phase, confirmed=args.yes
+            )
+        except (PaperWorkspaceError, WorkflowError) as exc:
+            return _error(str(exc), code=2)
+        print(f"Submission Snapshot: {snapshot.id}")
+        print(f"Files: {len(snapshot.source_files)}")
         return 0
 
     if args.paper_command == "read":
@@ -1516,9 +1598,83 @@ def _run_paper(args: argparse.Namespace) -> int:
         return 0
 
     return _error(
-        "paper requires a subcommand: create-card, read, init, build, check, or package",
+        "paper requires a subcommand: create-card, read, init, build, check, snapshot, or package",
         code=2,
     )
+
+
+def _run_review(args: argparse.Namespace) -> int:
+    service = PaperWorkspaceService(args.workspace)
+    if args.review_command == "status":
+        try:
+            reviews = service.list_reviews(args.project)
+        except (PaperWorkspaceError, WorkflowError) as exc:
+            return _error(str(exc), code=2)
+        if not reviews:
+            print("No paper reviews imported.")
+            return 0
+        for review in reviews:
+            print(f"{review.id}\t{review.reviewer_label}")
+            for concern in review.concerns:
+                print(f"  {concern.id}\t{concern.status}\t{concern.text}")
+        return 0
+
+    if args.review_command == "import":
+        try:
+            path = service.paths.resolve(
+                args.file,
+                must_exist=True,
+                allowed_suffixes={".txt", ".md", ".markdown", ".json"},
+            )
+            content = path.read_text(encoding="utf-8")
+            preview = service.preview_review(
+                reviewer_label=args.reviewer,
+                content=content,
+                source_format=args.format,
+            )
+            if not args.accept_all:
+                print(yaml.safe_dump(preview, sort_keys=False).strip())
+                print("Preview only. Re-run with --accept-all after reviewing candidates.")
+                return 0
+            review = service.import_review(
+                args.project,
+                reviewer_label=preview["reviewer_label"],
+                overall_review=preview["overall_review"],
+                source_format=preview["source_format"],
+                accepted_concerns=preview["candidates"],
+            )
+        except (OSError, PaperWorkspaceError, WorkflowError) as exc:
+            return _error(str(exc), code=2)
+        print(f"Imported Review: {review.id}")
+        print(f"Accepted concerns: {len(review.concerns)}")
+        return 0
+    return _error("review requires a subcommand: import or status", code=2)
+
+
+def _run_submission(args: argparse.Namespace) -> int:
+    service = PaperWorkspaceService(args.workspace)
+    if args.submission_command == "check":
+        try:
+            report = service.run_checks(args.project)
+        except (PaperWorkspaceError, WorkflowError) as exc:
+            return _error(str(exc), code=2)
+        print(f"Paper Check: {report.id}")
+        for finding in report.findings:
+            if finding.status != "pass":
+                print(f"- [{finding.status}] {finding.category}: {finding.message}")
+        return 0
+    if args.submission_command == "package":
+        try:
+            package_dir, zip_path, manifest = service.create_package(
+                args.project, phase=args.phase, confirmed=args.yes
+            )
+        except (PaperWorkspaceError, WorkflowError) as exc:
+            return _error(str(exc), code=2)
+        print(f"Package: {package_dir}")
+        print(f"Archive: {zip_path}")
+        print(f"Snapshot: {manifest['snapshot_id']}")
+        return 0
+    return _error("submission requires a subcommand: check or package", code=2)
 
 
 def _run_idea(args: argparse.Namespace) -> int:
