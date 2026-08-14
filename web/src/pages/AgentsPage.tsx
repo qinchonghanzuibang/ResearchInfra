@@ -99,13 +99,14 @@ export function AgentsPage() {
 
   const action = useMutation({
     mutationFn: ({ path, body }: { path: string; body?: unknown }) => api<ObjectResponse<unknown>>(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
-    onSuccess: async () => {
+    onMutate: () => {
       setConfirmed(false)
+      setMessage("")
+    },
+    onSuccess: () => {
       setMessage("Action recorded. Canonical state changes remain behind their declared gate.")
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["agents"] }),
-        queryClient.invalidateQueries({ queryKey: ["agent-approvals"] }),
-      ])
+      void queryClient.invalidateQueries({ queryKey: ["agents"] })
+      void queryClient.invalidateQueries({ queryKey: ["agent-approvals"] })
     },
   })
 
