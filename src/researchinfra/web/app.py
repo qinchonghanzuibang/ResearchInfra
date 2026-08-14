@@ -28,6 +28,10 @@ from researchinfra.application.storage import (
 )
 from researchinfra.discovery import InboxItemNotFoundError, SourceEnricher
 from researchinfra.documents import DocumentExtractor, DocumentNotFoundError
+from researchinfra.experiment_tracking import (
+    ExecutionUnavailableError,
+    ExperimentTrackingError,
+)
 from researchinfra.imports import (
     ImportBatchNotFoundError,
     ImportLimitError,
@@ -36,14 +40,19 @@ from researchinfra.imports import (
     ImportServiceError,
 )
 from researchinfra.models.adapters import redact_sensitive_text
+from researchinfra.remote_execution import RemoteConnectionError, RemoteExecutionError
 from researchinfra.results import ResultRegistry
 from researchinfra.retrieval import RetrievalError
+from researchinfra.schemas import RemoteExecutionProfile
 from researchinfra.sources import SourceNotFoundError
 from researchinfra.submission import SubmissionService
 from researchinfra.web.api_models import (
     AgentRunRequest,
     AgentTaskCreateRequest,
+    AggregateRequest,
+    AnalysisCreateRequest,
     ApiErrorResponse,
+    ArtifactRefreshRequest,
     AssistantAskRequest,
     BibliographyImportRequest,
     CandidateClaimAcceptanceRequest,
@@ -51,16 +60,21 @@ from researchinfra.web.api_models import (
     ClaimCreateRequest,
     ClaimUpdateRequest,
     CollectionResponse,
+    ComparisonRequest,
+    ConfirmedRequest,
     DashboardResponse,
     DraftUpdateRequest,
     EvidenceAttachmentRequest,
     EvidenceCreateRequest,
     EvidenceGraphResponse,
     EvidenceSuggestionRequest,
+    FigureGenerateRequest,
     HealthResponse,
     ImportCandidateUpdateRequest,
     LiteratureComparisonRequest,
     LiteratureComparisonSaveRequest,
+    MlflowImportRequest,
+    MlflowPreviewRequest,
     NumericClaimCheckRequest,
     ObjectResponse,
     OnboardingUpdateRequest,
@@ -69,11 +83,26 @@ from researchinfra.web.api_models import (
     ProjectCreateRequest,
     ProjectResponse,
     ProjectUpdateRequest,
+    RemoteArtifactFetchRequest,
     RemoteIdentifiersRequest,
+    RemoteInspectRequest,
+    RemoteMetricRefreshRequest,
+    RemoteProfileRequest,
+    RemoteSubmitRequest,
     RunCreateRequest,
+    RunFileImportRequest,
+    RunFilePreviewRequest,
+    RunGroupRequest,
+    RunLaunchRequest,
     SearchResponse,
+    SlurmScriptRequest,
+    SlurmSubmitRequest,
     SourceCreateRequest,
+    TableGenerateRequest,
+    TensorBoardImportRequest,
     UrlImportRequest,
+    WandbImportRequest,
+    WandbPreviewRequest,
     WorkspaceCreateRequest,
     WorkspaceOpenRequest,
     WorkspaceResponse,
@@ -88,10 +117,15 @@ from researchinfra.workspace import WorkspaceError
 from researchinfra.workspace_files import WorkspaceDataError
 
 
+class LocalExecutionDisabledError(RuntimeError):
+    """Raised when an execution endpoint is reached through a remote bind."""
+
+
 def create_app(
     workspace: str | Path | None = None,
     *,
     launcher_enabled: bool = True,
+    execution_enabled: bool = True,
     preferences_dir: str | Path | None = None,
 ) -> FastAPI:
     """Create a direct-workspace or local launcher Workbench application."""
@@ -133,7 +167,7 @@ def create_app(
         allow_headers=["Content-Type", "If-Match"],
     )
     _install_error_handlers(app, session)
-    app.include_router(_api_router(session), prefix="/api/v1")
+    app.include_router(_api_router(session, execution_enabled=execution_enabled), prefix="/api/v1")
 
     static_dir = Path(__file__).with_name("static")
     if (static_dir / "index.html").exists():
@@ -156,7 +190,7 @@ def create_app(
     return app
 
 
-def _api_router(workbench: WorkbenchSession) -> APIRouter:
+def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIRouter:
     router = APIRouter()
 
     @router.get("/launcher/status", response_model=ObjectResponse)
@@ -737,6 +771,397 @@ def _api_router(workbench: WorkbenchSession) -> APIRouter:
         item = workbench.create_run(project_id, payload.experiment_id, payload.metrics)
         return {"item": item.model_dump(mode="json")}
 
+    @router.get("/experiments/capabilities", response_model=ObjectResponse)
+    def experiment_capabilities() -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.capabilities()}
+
+    @router.get("/remote-profiles", response_model=CollectionResponse)
+    def remote_profiles() -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        items = [
+            item.model_dump(mode="json") for item in workbench.remote_execution.profiles.list()
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post("/remote-profiles", response_model=ObjectResponse, status_code=201)
+    def save_remote_profile(payload: RemoteProfileRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.remote_execution.profiles.save(
+            RemoteExecutionProfile.model_validate(payload.model_dump())
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.delete("/remote-profiles/{profile_id}", response_model=ObjectResponse)
+    def delete_remote_profile(profile_id: str) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        workbench.remote_execution.profiles.delete(profile_id)
+        return {"item": {"deleted": profile_id}}
+
+    @router.post("/remote-profiles/{profile_id}/test", response_model=ObjectResponse)
+    def test_remote_profile(profile_id: str) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        return {"item": workbench.remote_execution.test_connection(profile_id)}
+
+    @router.post("/projects/{project_id}/remote/inspect", response_model=ObjectResponse)
+    def inspect_remote(project_id: str, payload: RemoteInspectRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        return {
+            "item": workbench.remote_execution.inspect(
+                project_id=project_id, **payload.model_dump()
+            )
+        }
+
+    @router.post(
+        "/projects/{project_id}/remote/runs",
+        response_model=ObjectResponse,
+        status_code=202,
+    )
+    def submit_remote_run(project_id: str, payload: RemoteSubmitRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.remote_execution.submit(project_id=project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/{run_id}/remote/reconcile",
+        response_model=ObjectResponse,
+    )
+    def reconcile_remote_run(project_id: str, run_id: str) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.remote_execution.reconcile(project_id, run_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/{run_id}/remote/cancel",
+        response_model=ObjectResponse,
+    )
+    def cancel_remote_run(
+        project_id: str, run_id: str, payload: ConfirmedRequest
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.remote_execution.cancel(project_id, run_id, confirmed=payload.confirmed)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get(
+        "/projects/{project_id}/runs/{run_id}/remote/logs/{stream}",
+        response_model=ObjectResponse,
+    )
+    def remote_run_logs(
+        project_id: str,
+        run_id: str,
+        stream: str,
+        limit: int = Query(default=200, ge=1, le=2000),
+        q: str | None = None,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        return {
+            "item": workbench.remote_execution.logs(
+                project_id, run_id, stream=stream, limit=limit, query=q
+            )
+        }
+
+    @router.post(
+        "/projects/{project_id}/runs/{run_id}/remote/artifacts/refresh",
+        response_model=CollectionResponse,
+    )
+    def refresh_remote_artifacts(project_id: str, run_id: str) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        values = workbench.remote_execution.list_artifacts(project_id, run_id)
+        items = [item.model_dump(mode="json") for item in values]
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/runs/{run_id}/remote/artifacts/{artifact_id}/fetch",
+        response_model=ObjectResponse,
+    )
+    def fetch_remote_artifact(
+        project_id: str,
+        run_id: str,
+        artifact_id: str,
+        payload: RemoteArtifactFetchRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.remote_execution.fetch_artifact(
+            project_id,
+            run_id,
+            artifact_id,
+            confirmed=payload.confirmed,
+            max_bytes=payload.max_bytes,
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/{run_id}/remote/metrics/refresh",
+        response_model=ObjectResponse,
+    )
+    def refresh_remote_metrics(
+        project_id: str, run_id: str, payload: RemoteMetricRefreshRequest
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.remote_execution.refresh_metrics(
+            project_id, run_id, remote_path=payload.remote_path
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/launch",
+        response_model=ObjectResponse,
+        status_code=202,
+    )
+    def launch_run(project_id: str, payload: RunLaunchRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.experiment_tracker.launch(
+            project_id=project_id,
+            **payload.model_dump(),
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/runs/{run_id}/cancel", response_model=ObjectResponse)
+    def cancel_run(project_id: str, run_id: str, payload: ConfirmedRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.experiment_tracker.cancel(project_id, run_id, confirmed=payload.confirmed)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get(
+        "/projects/{project_id}/runs/{run_id}/logs/{stream}",
+        response_model=ObjectResponse,
+    )
+    def run_logs(
+        project_id: str,
+        run_id: str,
+        stream: str,
+        limit: int = Query(default=200, ge=1, le=2000),
+        q: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "item": workbench.experiment_tracker.log_lines(
+                project_id, run_id, stream=stream, limit=limit, query=q
+            )
+        }
+
+    @router.get("/projects/{project_id}/runs/{run_id}/logs/{stream}/download")
+    def download_run_log(project_id: str, run_id: str, stream: str) -> FileResponse:
+        path = workbench.experiment_tracker.log_path(project_id, run_id, stream=stream)
+        return FileResponse(path, media_type="text/plain", filename=f"{run_id}-{stream}.log")
+
+    @router.get("/projects/{project_id}/runs/{run_id}/provenance", response_model=ObjectResponse)
+    def run_provenance(project_id: str, run_id: str) -> dict[str, Any]:
+        item = workbench.experiment_tracker.get_run(project_id, run_id)
+        return {
+            "item": {
+                "git": item.git,
+                "configuration": item.configuration,
+                "runtime_environment": item.runtime_environment,
+                "scheduler": item.scheduler,
+                "external_source": item.external_source,
+                "record_fingerprint": item.record_fingerprint,
+            }
+        }
+
+    @router.get("/projects/{project_id}/runs/{run_id}/metrics", response_model=CollectionResponse)
+    def run_metric_series(project_id: str, run_id: str) -> dict[str, Any]:
+        item = workbench.experiment_tracker.get_run(project_id, run_id)
+        values = [value.model_dump(mode="json") for value in item.metric_series]
+        return {"items": values, "total": len(values)}
+
+    @router.get("/projects/{project_id}/runs/{run_id}/artifacts", response_model=ObjectResponse)
+    def run_artifacts(project_id: str, run_id: str) -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.inspect_artifacts(project_id, run_id)}
+
+    @router.post("/projects/{project_id}/runs/{run_id}/artifacts", response_model=ObjectResponse)
+    def refresh_run_artifacts(
+        project_id: str, run_id: str, payload: ArtifactRefreshRequest
+    ) -> dict[str, Any]:
+        item = workbench.experiment_tracker.refresh_artifacts(project_id, run_id, payload.paths)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/runs/import/preview", response_model=ObjectResponse)
+    def preview_run_import(project_id: str, payload: RunFilePreviewRequest) -> dict[str, Any]:
+        return {
+            "item": workbench.experiment_tracker.preview_run_file(
+                project_id=project_id, **payload.model_dump()
+            )
+        }
+
+    @router.post(
+        "/projects/{project_id}/runs/import", response_model=ObjectResponse, status_code=201
+    )
+    def import_run(project_id: str, payload: RunFileImportRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.import_run_file(
+            project_id=project_id, **payload.model_dump()
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/import/tensorboard/preview",
+        response_model=ObjectResponse,
+    )
+    def preview_tensorboard(project_id: str, payload: RunFilePreviewRequest) -> dict[str, Any]:
+        return {
+            "item": workbench.experiment_tracker.preview_tensorboard(
+                project_id=project_id,
+                experiment_id=payload.experiment_id,
+                path=payload.path,
+            )
+        }
+
+    @router.post(
+        "/projects/{project_id}/runs/import/tensorboard",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def import_tensorboard(project_id: str, payload: TensorBoardImportRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.import_tensorboard(
+            project_id=project_id, **payload.model_dump()
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/import/wandb/preview",
+        response_model=CollectionResponse,
+    )
+    def preview_wandb(project_id: str, payload: WandbPreviewRequest) -> dict[str, Any]:
+        workbench.projects.get(project_id)
+        items = workbench.experiment_tracker.preview_wandb(**payload.model_dump())
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/runs/import/wandb",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def import_wandb(project_id: str, payload: WandbImportRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.import_wandb(
+            project_id=project_id, **payload.model_dump()
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/runs/import/mlflow/preview",
+        response_model=CollectionResponse,
+    )
+    def preview_mlflow(project_id: str, payload: MlflowPreviewRequest) -> dict[str, Any]:
+        workbench.projects.get(project_id)
+        items = workbench.experiment_tracker.preview_mlflow(**payload.model_dump())
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/runs/import/mlflow",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def import_mlflow(project_id: str, payload: MlflowImportRequest) -> dict[str, Any]:
+        values = payload.model_dump()
+        values["external_experiment_ids"] = values.pop("experiment_ids")
+        item = workbench.experiment_tracker.import_mlflow(project_id=project_id, **values)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/run-comparison", response_model=ObjectResponse)
+    def compare_runs(project_id: str, run_id: list[str] = Query()) -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.compare_runs(project_id, run_id)}
+
+    @router.get("/projects/{project_id}/run-groups", response_model=CollectionResponse)
+    def run_groups(project_id: str) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.experiment_tracker.list_groups(project_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/run-groups", response_model=ObjectResponse, status_code=201
+    )
+    def create_run_group(project_id: str, payload: RunGroupRequest) -> dict[str, Any]:
+        values = payload.model_dump()
+        values["group_id"] = values.pop("id")
+        item = workbench.experiment_tracker.create_group(project_id=project_id, **values)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/results/aggregate", response_model=ObjectResponse)
+    def aggregate_runs(project_id: str, payload: AggregateRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.aggregate(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/results/compare", response_model=ObjectResponse)
+    def compare_results(project_id: str, payload: ComparisonRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.compare(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/coverage", response_model=ObjectResponse)
+    def coverage(project_id: str, seed: list[int] = Query(default=[])) -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.coverage(project_id, expected_seeds=seed)}
+
+    @router.get("/projects/{project_id}/analyses", response_model=CollectionResponse)
+    def analyses(project_id: str) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.experiment_tracker.list_analyses(project_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post("/projects/{project_id}/analyses", response_model=ObjectResponse, status_code=201)
+    def create_analysis(project_id: str, payload: AnalysisCreateRequest) -> dict[str, Any]:
+        values = payload.model_dump()
+        left = values.pop("left_run_ids")
+        right = values.pop("right_run_ids")
+        values["analysis_id"] = values.pop("id")
+        values["comparison_groups"] = (left, right) if left and right else None
+        item = workbench.experiment_tracker.create_analysis(project_id=project_id, **values)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/analyses/{analysis_id}/regenerate",
+        response_model=ObjectResponse,
+    )
+    def regenerate_analysis(project_id: str, analysis_id: str) -> dict[str, Any]:
+        item = workbench.experiment_tracker.regenerate_analysis(project_id, analysis_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/stale-state", response_model=ObjectResponse)
+    def stale_state(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.inspect_stale(project_id)}
+
+    @router.post(
+        "/projects/{project_id}/results/tables", response_model=ObjectResponse, status_code=201
+    )
+    def generate_table(project_id: str, payload: TableGenerateRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.generate_table(
+            project_id=project_id, **payload.model_dump()
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/results/figures", response_model=ObjectResponse, status_code=201
+    )
+    def generate_figure(project_id: str, payload: FigureGenerateRequest) -> dict[str, Any]:
+        item = workbench.experiment_tracker.generate_figure(
+            project_id=project_id, **payload.model_dump()
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/slurm/capabilities", response_model=ObjectResponse)
+    def slurm_capabilities() -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.capabilities()["slurm"]}
+
+    @router.post("/projects/{project_id}/slurm/script", response_model=ObjectResponse)
+    def slurm_script(project_id: str, payload: SlurmScriptRequest) -> dict[str, Any]:
+        return {
+            "item": workbench.experiment_tracker.create_slurm_script(
+                project_id=project_id, **payload.model_dump()
+            )
+        }
+
+    @router.post("/projects/{project_id}/slurm/submit", response_model=ObjectResponse)
+    def slurm_submit(project_id: str, payload: SlurmSubmitRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.experiment_tracker.submit_slurm(
+            project_id=project_id, **payload.model_dump()
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/slurm/jobs/{job_id}", response_model=ObjectResponse)
+    def slurm_job(job_id: str) -> dict[str, Any]:
+        return {"item": workbench.experiment_tracker.slurm_status(job_id)}
+
     @router.get("/projects/{project_id}/results", response_model=ObjectResponse)
     def results(project_id: str) -> dict[str, Any]:
         return {"item": workbench.result_summary(project_id)}
@@ -991,6 +1416,13 @@ def _audit_import_batch(
     )
 
 
+def _require_local_execution(enabled: bool) -> None:
+    if not enabled:
+        raise LocalExecutionDisabledError(
+            "Local experiment execution is disabled for non-loopback server bindings."
+        )
+
+
 async def _watch_workspace(workbench: ResearchWorkbench, stop_event: asyncio.Event) -> None:
     try:
         async for changes in awatch(workbench.workspace, stop_event=stop_event, debounce=500):
@@ -1036,6 +1468,24 @@ def _install_error_handlers(app: FastAPI, workbench: WorkbenchSession) -> None:
     async def launcher_disabled(_request: Request, exc: LauncherDisabledError) -> JSONResponse:
         return _error_response(403, "launcher_disabled", str(exc))
 
+    @app.exception_handler(LocalExecutionDisabledError)
+    async def execution_disabled(
+        _request: Request, exc: LocalExecutionDisabledError
+    ) -> JSONResponse:
+        return _error_response(403, "local_execution_disabled", str(exc))
+
+    @app.exception_handler(ExecutionUnavailableError)
+    async def execution_unavailable(
+        _request: Request, exc: ExecutionUnavailableError
+    ) -> JSONResponse:
+        return _error_response(501, "optional_capability_unavailable", str(exc))
+
+    @app.exception_handler(RemoteConnectionError)
+    async def remote_connection_error(
+        _request: Request, exc: RemoteConnectionError
+    ) -> JSONResponse:
+        return _error_response(503, "remote_unavailable", str(exc))
+
     @app.exception_handler(ImportLimitError)
     async def import_limit(_request: Request, exc: ImportLimitError) -> JSONResponse:
         return _error_response(413, "import_limit_exceeded", str(exc))
@@ -1074,6 +1524,8 @@ def _install_error_handlers(app: FastAPI, workbench: WorkbenchSession) -> None:
         return _error_response(400, "invalid_workspace", _safe_message(exc, workbench))
 
     @app.exception_handler(EvidenceStoreError)
+    @app.exception_handler(ExperimentTrackingError)
+    @app.exception_handler(RemoteExecutionError)
     @app.exception_handler(WorkflowError)
     @app.exception_handler(RetrievalError)
     @app.exception_handler(RuntimeError)

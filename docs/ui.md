@@ -127,3 +127,24 @@ Only acceptance writes a canonical Claim. Library document multi-select builds
 an evidence-cited comparison matrix and leaves unavailable cells as
 `Insufficient evidence`. Settings reports lexical/semantic readiness and offers
 separate rebuild actions without displaying credentials.
+
+## Experiment workbench
+
+Projects → Experiments is organized into overview, runs, launch, import,
+compare, analysis, and coverage views. The run table exposes status, backend,
+seed, Git commit/dirty state, host/GPU, duration, and current metrics. The run
+inspector exposes command, config, environment, scheduler/lineage, bounded logs,
+metric series, and local or remote artifact state.
+
+Remote launch is the primary path. Create a secret-free SSH or Slurm profile in
+Settings, test it, inspect local/remote Git and the remote Conda environment,
+then explicitly confirm the reviewed argv and target. Refreshing status, logs,
+metrics, or artifacts is always explicit; selected artifacts up to 100 MiB can
+be materialized locally, while checkpoints remain remote by default. A local
+debug launch has the same explicit confirmation and project path containment.
+
+Analysis and Coverage expose exact selected runs, aggregation sample sizes,
+comparison assumptions, missing baseline/ablation runs, incomplete seeds, and
+failures. Results generates provenance-bearing tables and figures. Stale
+callouts appear in Experiments, Results, Claims, and Drafts when source evidence
+changes; no draft number is updated automatically.

@@ -25,12 +25,14 @@ export function HomePage() {
   if (dashboard.isLoading) return <LoadingState />
   if (dashboard.error) return <ErrorState error={dashboard.error} retry={() => dashboard.refetch()} />
   const data = dashboard.data!
+  const experimentAttentionCount = Object.values(data.experiment_attention || {}).reduce((total, items) => total + items.length, 0)
   const attentionCount =
     data.unprocessed_inbox.length +
     data.running_or_failed_runs.length +
     data.claim_attention.length +
     data.agent_review.length +
-    data.submission_blockers.length
+    data.submission_blockers.length +
+    experimentAttentionCount
 
   return (
     <div className="page">
@@ -49,6 +51,7 @@ export function HomePage() {
         <SummaryCard icon={<UploadCloud />} label="Recent imports" value={data.imports.recent.length} to="/import" />
         <SummaryCard icon={<Inbox />} label="Unprocessed inbox" value={data.unprocessed_inbox.length} to="/inbox" />
         <SummaryCard icon={<FlaskConical />} label="Running or failed runs" value={data.running_or_failed_runs.length} to="/projects" />
+        <SummaryCard icon={<FileWarning />} label="Experiment gaps or stale outputs" value={experimentAttentionCount} to="/projects" />
         <SummaryCard icon={<Link2Off />} label="Claims needing evidence" value={data.claim_attention.length} to="/projects" />
         <SummaryCard icon={<Bot />} label="Agent tasks for review" value={data.agent_review.length} to="/agents" />
       </div>
@@ -87,6 +90,12 @@ export function HomePage() {
           ) : (
             <EmptyState title="No claim warnings" detail="Checked claims with missing, partial, or contradictory evidence will appear here." />
           )}
+        </Panel>
+
+        <Panel title="Experiment attention" subtitle="Coverage gaps and stale scientific outputs">
+          {experimentAttentionCount ? <div className="stack-list compact">
+            {Object.entries(data.experiment_attention).flatMap(([category, items]) => items.slice(0, 4).map((item, index) => <Link className="attention-row" to={`/projects/${item.project_id}?tab=experiments`} key={`${category}-${item.project_id}-${item.id || item.baseline_id || index}`}><FlaskConical size={16} /><div><strong>{category.replaceAll("_", " ")}</strong><span>{item.id || item.baseline_id || item.family || "Review experiment provenance"}</span></div><StatusBadge value={category.startsWith("stale") ? "stale" : "incomplete"} /></Link>))}
+          </div> : <EmptyState title="Experiment evidence is current" detail="Missing baselines, seed gaps, and stale tables, figures, or claims will appear here." />}
         </Panel>
 
         <Panel title="Recent changes" subtitle="GUI and external file activity">

@@ -145,6 +145,11 @@ export type ProjectDetail = {
   claims: Claim[]
   drafts: DraftFile[]
   agents: any[]
+  run_groups: any[]
+  analyses: any[]
+  coverage: any
+  stale_state: any
+  experiment_capabilities: Record<string, any>
 }
 
 export type DraftFile = {
@@ -258,6 +263,24 @@ export type Dashboard = {
     unextracted_sources: Source[]
     duplicate_attention: Array<{ batch_id: string; candidate_id: string; title?: string }>
   }
+  experiment_attention: Record<string, any[]>
+}
+
+export type RemoteProfile = {
+  id: string
+  name: string
+  host: string
+  username?: string
+  port?: number
+  scheduler: "ssh" | "slurm"
+  remote_repository_root: string
+  remote_working_directory_template?: string
+  conda_environment?: string
+  setup_command: string[]
+  default_partition?: string
+  default_account?: string
+  default_qos?: string
+  default_resources: Record<string, string>
 }
 
 export type DuplicateMatch = {

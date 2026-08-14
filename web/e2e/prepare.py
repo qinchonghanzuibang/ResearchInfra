@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 import yaml
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+from researchinfra.experiment_tracking import ExperimentTracker
+from researchinfra.remote_execution import RemoteProfileStore
+from researchinfra.schemas import (
+    ArtifactRecord,
+    ConfigurationProvenance,
+    GitProvenance,
+    RemoteExecutionProfile,
+    RemoteExecutionProvenance,
+    RuntimeEnvironmentProvenance,
+    SchedulerProvenance,
+    utc_now,
+)
+from researchinfra.workspace_files import write_yaml
 
 ROOT = Path("/tmp/researchinfra-playwright")
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -19,6 +34,7 @@ def main() -> None:
     ROOT.mkdir(mode=0o700)
     shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "visual-workspace")
     add_visual_comparison_document(ROOT / "visual-workspace")
+    add_visual_experiment(ROOT / "visual-workspace")
     write_text_pdf(
         ROOT / "browser-paper.pdf",
         "ResearchInfra exact browser evidence text for grounded claims.",
@@ -89,6 +105,139 @@ def add_visual_comparison_document(workspace: Path) -> None:
     )
     metadata_path.write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
     (target / "text.md").write_text(comparison_text, encoding="utf-8")
+
+
+def add_visual_experiment(workspace: Path) -> None:
+    """Create deterministic provenance-rich records for experiment browser QA."""
+
+    os.environ.setdefault("MPLCONFIGDIR", str(ROOT / "matplotlib"))
+    tracker = ExperimentTracker(workspace)
+    project_id = "project-evidence-loop"
+    experiment_id = "experiment-evidence-loop-001"
+    run_ids: list[str] = []
+    for seed, score in ((1, 0.71), (2, 0.72), (3, 0.73)):
+        run = tracker.create_imported_run(
+            project_id=project_id,
+            experiment_id=experiment_id,
+            run_id=f"run-visual-seed-{seed}",
+            metrics={"accuracy": score},
+            configuration=ConfigurationProvenance(
+                seed=seed,
+                dataset_ids=["tiny-demo"],
+                model_id="treatment",
+                config_family="treatment",
+                baseline_id="baseline-demo" if seed == 1 else None,
+                ablation_id="ablation-demo" if seed > 1 else None,
+            ),
+        )
+        if seed == 1:
+            run = tracker.save_run(
+                project_id,
+                run.model_copy(
+                    update={
+                        "name": "Remote A100 seed 1",
+                        "command": "python train.py --seed 1",
+                        "argv": ["python", "train.py", "--seed", "1"],
+                        "safe_display_command": "python train.py --seed 1",
+                        "git": GitProvenance(
+                            repository_root="/home/researcher/project",
+                            head_sha="2222222222222222222222222222222222222222",
+                            branch="main",
+                            dirty=False,
+                        ),
+                        "runtime_environment": RuntimeEnvironmentProvenance(
+                            python_version="3.12.4",
+                            operating_system="Linux",
+                            architecture="x86_64",
+                            hostname="gpu-node-01",
+                            conda_environment="project-exp",
+                            gpu_models=["NVIDIA A100 80GB"],
+                            gpu_count=1,
+                            gpu_memory_bytes=[80 * 1024**3],
+                        ),
+                        "scheduler": SchedulerProvenance(
+                            backend="slurm",
+                            scheduler="slurm",
+                            job_id="8421",
+                            queue="gpu",
+                            node="gpu-node-01",
+                        ),
+                        "execution": RemoteExecutionProvenance(
+                            backend="slurm",
+                            profile_id="visual-gpu",
+                            host="gpu-cluster",
+                            remote_repository_root="/home/researcher/project",
+                            remote_working_directory="/home/researcher/project",
+                            remote_run_directory="/home/researcher/project/.researchinfra-runs/run-visual-seed-1",
+                            remote_manifest_path="/home/researcher/project/.researchinfra-runs/run-visual-seed-1/run_manifest.json",
+                            commit_mismatch=True,
+                            remote_conda_environment="project-exp",
+                            connection_status="connected",
+                        ),
+                        "artifact_manifest": [
+                            ArtifactRecord(
+                                id="artifact-visual-checkpoint",
+                                run_id="run-visual-seed-1",
+                                path="ssh://visual-gpu/home/researcher/project/checkpoint.pt",
+                                type="pt",
+                                size_bytes=8 * 1024**3,
+                                modified_at=utc_now(),
+                                role="checkpoint",
+                                storage_backend="ssh",
+                                remote_profile_id="visual-gpu",
+                                remote_path="/home/researcher/project/checkpoint.pt",
+                                synchronization_state="available_remote",
+                            )
+                        ],
+                    }
+                ),
+            )
+        run_ids.append(run.id)
+    project_path = workspace / "projects" / "evidence-loop"
+    write_yaml(
+        project_path / "experiments" / "baseline_registry.yaml",
+        {"baselines": [{"id": "baseline-demo"}, {"id": "baseline-missing"}]},
+    )
+    write_yaml(
+        project_path / "experiments" / "ablation_matrix.yaml",
+        {"ablations": [{"id": "ablation-demo"}, {"id": "ablation-missing"}]},
+    )
+    analysis = tracker.create_analysis(
+        project_id=project_id,
+        analysis_id="analysis-visual-accuracy",
+        title="Visual accuracy analysis",
+        run_ids=run_ids,
+        metric="accuracy",
+        grouping=["config_family"],
+    )
+    tracker.generate_table(
+        project_id=project_id,
+        analysis_id=analysis.id,
+        table_id="table-visual-accuracy",
+        title="Visual accuracy table",
+    )
+    tracker.generate_figure(
+        project_id=project_id,
+        analysis_id=analysis.id,
+        figure_id="figure-visual-accuracy",
+        title="Visual accuracy figure",
+        plot_type="errorbar",
+    )
+    changed = tracker.get_run(project_id, run_ids[-1], reconcile=False)
+    tracker.save_run(project_id, changed.model_copy(update={"metrics": {"accuracy": 0.79}}))
+    tracker.inspect_stale(project_id)
+    RemoteProfileStore(ROOT / "preferences").save(
+        RemoteExecutionProfile(
+            id="visual-gpu",
+            name="Visual GPU cluster",
+            host="gpu-cluster",
+            scheduler="slurm",
+            remote_repository_root="/home/researcher/project",
+            conda_environment="project-exp",
+            default_partition="gpu",
+            default_resources={"gres": "gpu:a100:1"},
+        )
+    )
 
 
 if __name__ == "__main__":

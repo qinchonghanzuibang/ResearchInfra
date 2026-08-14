@@ -58,6 +58,7 @@ export const dashboard = {
   recent_changes: [],
   warnings: [],
   imports: { interrupted: [], failed: [], recent: [], unextracted_sources: [], duplicate_attention: [] },
+  experiment_attention: { missing_baselines: [], incomplete_seed_groups: [], stale_tables: [], stale_figures: [], stale_claims: [] },
 }
 
 export const projectDetail = {
@@ -69,4 +70,9 @@ export const projectDetail = {
   claims: [],
   drafts: [],
   agents: [],
+  run_groups: [],
+  analyses: [],
+  coverage: { planned_baselines: [], completed_baselines: [], missing_baselines: [], planned_ablations: [], completed_ablations: [], missing_ablations: [], seed_coverage: {}, failed_runs: [], interrupted_runs: [] },
+  stale_state: { analyses: [], tables: [], figures: [], affected_claims: [], affected_drafts: [], warning: null },
+  experiment_capabilities: {},
 }

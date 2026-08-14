@@ -58,6 +58,7 @@ class DashboardResponse(BaseModel):
     recent_changes: list[dict[str, Any]]
     warnings: list[dict[str, Any]]
     imports: dict[str, Any]
+    experiment_attention: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -190,6 +191,199 @@ class ProjectUpdateRequest(BaseModel):
 class RunCreateRequest(BaseModel):
     experiment_id: str = Field(min_length=1)
     metrics: dict[str, int | float | str | bool | None] = Field(default_factory=dict)
+
+
+class RunLaunchRequest(BaseModel):
+    experiment_id: str = Field(min_length=1)
+    argv: list[str] = Field(min_length=1, max_length=256)
+    working_directory: str = Field(min_length=1)
+    confirmed: bool = False
+    run_id: str | None = None
+    name: str | None = None
+    environment: dict[str, str] = Field(default_factory=dict)
+    environment_whitelist: list[str] = Field(default_factory=list)
+    config_files: list[str] = Field(default_factory=list)
+    seed: int | None = None
+    dataset_ids: list[str] = Field(default_factory=list)
+    dataset_fingerprints: dict[str, str] = Field(default_factory=dict)
+    model_id: str | None = None
+    checkpoint_id: str | None = None
+    baseline_id: str | None = None
+    ablation_id: str | None = None
+    config_family: str | None = None
+    group_id: str | None = None
+    metrics_paths: list[str] = Field(default_factory=list)
+    artifact_paths: list[str] = Field(default_factory=list)
+    capture_patch: bool = False
+    wait: bool = False
+
+
+class ConfirmedRequest(BaseModel):
+    confirmed: bool = False
+
+
+class RunFilePreviewRequest(BaseModel):
+    experiment_id: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    mapping: dict[str, str] | None = None
+
+
+class RunFileImportRequest(RunFilePreviewRequest):
+    run_id: str = Field(min_length=1)
+    confirmed: bool = False
+    artifact_paths: list[str] = Field(default_factory=list)
+
+
+class ArtifactRefreshRequest(BaseModel):
+    paths: list[str] = Field(min_length=1)
+
+
+class TensorBoardImportRequest(BaseModel):
+    experiment_id: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    selected_tags: list[str] = Field(min_length=1)
+    confirmed: bool = False
+
+
+class WandbPreviewRequest(BaseModel):
+    reference: str = Field(min_length=1)
+    history_metrics: list[str] = Field(default_factory=list)
+
+
+class WandbImportRequest(WandbPreviewRequest):
+    experiment_id: str = Field(min_length=1)
+    external_run_id: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    confirmed: bool = False
+
+
+class MlflowPreviewRequest(BaseModel):
+    experiment_ids: list[str] = Field(min_length=1)
+    tracking_uri: str | None = None
+
+
+class MlflowImportRequest(MlflowPreviewRequest):
+    experiment_id: str = Field(min_length=1)
+    external_run_id: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    confirmed: bool = False
+
+
+class RunGroupRequest(BaseModel):
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    run_ids: list[str] = Field(min_length=1)
+    purpose: Literal["seeds", "trials", "baseline", "ablation", "sweep"] = "trials"
+    matching_dimensions: list[str] = Field(default_factory=list)
+
+
+class AggregateRequest(BaseModel):
+    run_ids: list[str] = Field(min_length=1)
+    metric: str = Field(min_length=1)
+
+
+class ComparisonRequest(BaseModel):
+    left_run_ids: list[str] = Field(min_length=1)
+    right_run_ids: list[str] = Field(min_length=1)
+    metric: str = Field(min_length=1)
+    paired: bool = False
+    assumptions: list[str] = Field(default_factory=list)
+
+
+class AnalysisCreateRequest(BaseModel):
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    run_ids: list[str] = Field(min_length=1)
+    metric: str = Field(min_length=1)
+    filters: dict[str, Any] = Field(default_factory=dict)
+    grouping: list[str] = Field(default_factory=list)
+    aggregation: str = "descriptive"
+    statistical_method: str | None = None
+    ordering: list[str] = Field(default_factory=list)
+    left_run_ids: list[str] = Field(default_factory=list)
+    right_run_ids: list[str] = Field(default_factory=list)
+    paired: bool = False
+
+
+class TableGenerateRequest(BaseModel):
+    analysis_id: str = Field(min_length=1)
+    table_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+
+
+class FigureGenerateRequest(BaseModel):
+    analysis_id: str = Field(min_length=1)
+    figure_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    plot_type: Literal["line", "bar", "scatter", "errorbar"]
+
+
+class SlurmScriptRequest(BaseModel):
+    run_id: str = Field(min_length=1)
+    argv: list[str] = Field(min_length=1)
+    working_directory: str = Field(min_length=1)
+    options: dict[str, str] = Field(default_factory=dict)
+
+
+class SlurmSubmitRequest(BaseModel):
+    run_id: str = Field(min_length=1)
+    script_path: str = Field(min_length=1)
+    confirmed: bool = False
+
+
+class RemoteProfileRequest(BaseModel):
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    host: str = Field(min_length=1)
+    username: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    scheduler: Literal["ssh", "slurm"] = "ssh"
+    remote_repository_root: str = Field(min_length=1)
+    remote_working_directory_template: str | None = None
+    conda_environment: str | None = None
+    setup_command: list[str] = Field(default_factory=list)
+    default_partition: str | None = None
+    default_account: str | None = None
+    default_qos: str | None = None
+    default_resources: dict[str, str] = Field(default_factory=dict)
+
+
+class RemoteInspectRequest(BaseModel):
+    profile_id: str = Field(min_length=1)
+    local_working_directory: str = "."
+    remote_working_directory: str | None = None
+
+
+class RemoteSubmitRequest(BaseModel):
+    experiment_id: str = Field(min_length=1)
+    profile_id: str = Field(min_length=1)
+    argv: list[str] = Field(min_length=1, max_length=256)
+    confirmed: bool = False
+    run_id: str | None = None
+    name: str | None = None
+    remote_working_directory: str | None = None
+    environment: dict[str, str] = Field(default_factory=dict)
+    seed: int | None = None
+    dataset_ids: list[str] = Field(default_factory=list)
+    dataset_fingerprints: dict[str, str] = Field(default_factory=dict)
+    model_id: str | None = None
+    checkpoint_id: str | None = None
+    baseline_id: str | None = None
+    ablation_id: str | None = None
+    config_family: str | None = None
+    metrics_paths: list[str] = Field(default_factory=list)
+    artifact_paths: list[str] = Field(default_factory=list)
+    slurm_options: dict[str, str] = Field(default_factory=dict)
+
+
+class RemoteMetricRefreshRequest(BaseModel):
+    remote_path: str = Field(min_length=1)
+
+
+class RemoteArtifactFetchRequest(BaseModel):
+    confirmed: bool = False
+    max_bytes: int = Field(default=100 * 1024 * 1024, ge=1, le=100 * 1024 * 1024)
 
 
 class EvidenceCreateRequest(BaseModel):

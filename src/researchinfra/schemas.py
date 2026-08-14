@@ -28,6 +28,8 @@ EvidenceKind = Literal[
     "experiment",
     "run",
     "metric",
+    "analysis",
+    "artifact",
     "figure",
     "table",
     "draft",
@@ -527,6 +529,275 @@ class LiteratureComparison(ResearchInfraModel):
 MetricValue = int | float | str | bool | None
 
 
+RunStatus = Literal[
+    "planned",
+    "created",
+    "submitted",
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "imported",
+    "unknown",
+]
+
+
+class MetricObservation(ResearchInfraModel):
+    """One numeric observation in a run-grounded metric series."""
+
+    name: str = Field(..., min_length=1)
+    value: float
+    step: int | None = Field(default=None, ge=0)
+    epoch: float | None = Field(default=None, ge=0)
+    split: str | None = None
+    dataset: str | None = None
+    task: str | None = None
+    timestamp: datetime | None = None
+    unit: str | None = None
+    direction: Literal["higher", "lower"] | None = None
+    source_path: str | None = None
+
+
+class GitProvenance(ResearchInfraModel):
+    """Read-only Git state captured when a run is created."""
+
+    repository_root: str | None = None
+    remote_url: str | None = None
+    branch: str | None = None
+    head_sha: str | None = None
+    dirty: bool = False
+    changed_files: list[str] = Field(default_factory=list)
+    diff_hash: str | None = None
+    patch_path: str | None = None
+    submodules: dict[str, str] = Field(default_factory=dict)
+
+
+class ConfigurationProvenance(ResearchInfraModel):
+    """Configuration and data identifiers explicitly supplied for a run."""
+
+    cli_arguments: list[str] = Field(default_factory=list)
+    config_files: list[str] = Field(default_factory=list)
+    config_snapshot: dict[str, Any] = Field(default_factory=dict)
+    environment_whitelist: dict[str, str] = Field(default_factory=dict)
+    seed: int | None = None
+    dataset_ids: list[str] = Field(default_factory=list)
+    dataset_fingerprints: dict[str, str] = Field(default_factory=dict)
+    model_id: str | None = None
+    checkpoint_id: str | None = None
+    baseline_id: str | None = None
+    ablation_id: str | None = None
+    config_family: str | None = None
+
+
+class RuntimeEnvironmentProvenance(ResearchInfraModel):
+    """Best-effort machine, interpreter, package, and accelerator snapshot."""
+
+    python_version: str
+    operating_system: str
+    architecture: str
+    hostname: str
+    conda_environment: str | None = None
+    python_packages: dict[str, str] = Field(default_factory=dict)
+    pytorch_version: str | None = None
+    cuda_runtime: str | None = None
+    cuda_driver: str | None = None
+    cudnn_version: str | None = None
+    gpu_models: list[str] = Field(default_factory=list)
+    gpu_count: int = Field(default=0, ge=0)
+    gpu_memory_bytes: list[int] = Field(default_factory=list)
+    cpu: str | None = None
+    cpu_count: int | None = Field(default=None, ge=0)
+    total_ram_bytes: int | None = Field(default=None, ge=0)
+
+
+class SchedulerProvenance(ResearchInfraModel):
+    """Generic scheduler fields compatible with local execution and Slurm."""
+
+    backend: str = "local"
+    job_id: str | None = None
+    scheduler: str | None = None
+    queue: str | None = None
+    node: str | None = None
+    array_job_id: str | None = None
+
+
+class CheckpointMetadata(ResearchInfraModel):
+    """Optional model checkpoint details for an artifact."""
+
+    step: int | None = Field(default=None, ge=0)
+    epoch: float | None = Field(default=None, ge=0)
+    framework: str | None = None
+    model_id: str | None = None
+
+
+class ArtifactRecord(ResearchInfraModel):
+    """Streaming-hashed file attributable to one exact run."""
+
+    id: str = Field(..., min_length=1)
+    run_id: str = Field(..., min_length=1)
+    path: str = Field(..., min_length=1)
+    type: str = "file"
+    size_bytes: int = Field(ge=0)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    modified_at: datetime
+    role: Literal[
+        "checkpoint",
+        "metrics",
+        "predictions",
+        "logs",
+        "figure",
+        "table",
+        "config",
+        "model_output",
+        "evaluation_output",
+        "other",
+    ] = "other"
+    media_type: str | None = None
+    checkpoint: CheckpointMetadata | None = None
+    changed: bool = False
+    storage_backend: Literal["local", "ssh", "wandb", "mlflow", "other"] = "local"
+    remote_profile_id: str | None = None
+    remote_path: str | None = None
+    synchronization_state: Literal[
+        "metadata_only", "available_remote", "materialized", "changed", "missing", "error"
+    ] = "metadata_only"
+    local_materialized_path: str | None = None
+
+
+class ExternalRunSource(ResearchInfraModel):
+    """External origin copied into canonical ResearchInfra state at import time."""
+
+    provider: Literal["file", "tensorboard", "wandb", "mlflow", "slurm"]
+    external_id: str | None = None
+    url: str | None = None
+    source_path: str | None = None
+    source_hash: str | None = None
+    imported_at: datetime = Field(default_factory=utc_now)
+
+
+class RemoteExecutionProfile(ResearchInfraModel):
+    """Secret-free user preference describing a remote SSH execution target."""
+
+    id: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    name: str = Field(..., min_length=1)
+    host: str = Field(..., min_length=1)
+    username: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    scheduler: Literal["ssh", "slurm"] = "ssh"
+    remote_repository_root: str = Field(..., min_length=1)
+    remote_working_directory_template: str | None = None
+    conda_environment: str | None = None
+    setup_command: list[str] = Field(default_factory=list)
+    default_partition: str | None = None
+    default_account: str | None = None
+    default_qos: str | None = None
+    default_resources: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class RemoteExecutionProvenance(ResearchInfraModel):
+    """Durable local metadata needed to reconcile a remote run after restart."""
+
+    backend: Literal["local", "ssh", "slurm", "wandb", "mlflow", "imported"] = "local"
+    profile_id: str | None = None
+    host: str | None = None
+    remote_repository_root: str | None = None
+    remote_working_directory: str | None = None
+    remote_run_directory: str | None = None
+    remote_manifest_path: str | None = None
+    remote_pid: int | None = Field(default=None, ge=1)
+    local_git: GitProvenance | None = None
+    remote_git: GitProvenance | None = None
+    commit_mismatch: bool = False
+    remote_conda_environment: str | None = None
+    connection_status: Literal["unchecked", "connected", "unavailable", "error"] = "unchecked"
+    last_reconciled_at: datetime | None = None
+
+
+class RunGroup(ResearchInfraModel):
+    """Explicit compatible run collection used for aggregation."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    run_ids: list[str] = Field(min_length=1)
+    purpose: Literal["seeds", "trials", "baseline", "ablation", "sweep"] = "trials"
+    matching_dimensions: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AggregateMetric(ResearchInfraModel):
+    """Reproducible descriptive summary over an explicit run group."""
+
+    metric: str = Field(..., min_length=1)
+    run_ids: list[str] = Field(min_length=1)
+    values: list[float] = Field(min_length=1)
+    count: int = Field(ge=1)
+    mean: float
+    standard_deviation: float | None = None
+    median: float
+    minimum: float
+    maximum: float
+    confidence_interval_95: tuple[float, float] | None = None
+    unit: str | None = None
+
+
+class StatisticalComparison(ResearchInfraModel):
+    """Conservative comparison with explicit inputs and assumptions."""
+
+    left_run_ids: list[str] = Field(min_length=1)
+    right_run_ids: list[str] = Field(min_length=1)
+    metric: str
+    paired: bool = False
+    test: str
+    assumptions: list[str] = Field(default_factory=list)
+    left_count: int = Field(ge=1)
+    right_count: int = Field(ge=1)
+    difference: float
+    relative_difference: float | None = None
+    effect_size: float | None = None
+    p_value: float | None = Field(default=None, ge=0, le=1)
+    sufficient_sample: bool = False
+    warning: str | None = None
+
+
+class AnalysisSpec(ResearchInfraModel):
+    """Durable analysis inputs and outputs with a source fingerprint."""
+
+    id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    run_ids: list[str] = Field(min_length=1)
+    metric: str = Field(..., min_length=1)
+    filters: dict[str, Any] = Field(default_factory=dict)
+    grouping: list[str] = Field(default_factory=list)
+    aggregation: str = "descriptive"
+    statistical_method: str | None = None
+    ordering: list[str] = Field(default_factory=list)
+    aggregates: dict[str, AggregateMetric] = Field(default_factory=dict)
+    comparison: StatisticalComparison | None = None
+    source_fingerprint: str
+    generated_at: datetime = Field(default_factory=utc_now)
+    stale: bool = False
+    stale_reasons: list[str] = Field(default_factory=list)
+
+
+class TableCellProvenance(ResearchInfraModel):
+    """Raw table cell value and exact experimental contributors."""
+
+    value: MetricValue
+    display: str | None = None
+    metric: str | None = None
+    contributing_run_ids: list[str] = Field(default_factory=list)
+    run_group_id: str | None = None
+    analysis_id: str | None = None
+    source_fingerprint: str | None = None
+    stale: bool = False
+
+
 class Baseline(ResearchInfraModel):
     """A baseline that an experiment plan should define before execution."""
 
@@ -602,6 +873,12 @@ class TableRecord(ResearchInfraModel):
     columns: list[str] = Field(default_factory=list)
     rows: list[dict[str, MetricValue]] = Field(default_factory=list)
     cell_evidence: dict[str, list[EvidenceLink]] = Field(default_factory=dict)
+    cell_provenance: dict[str, TableCellProvenance] = Field(default_factory=dict)
+    analysis_id: str | None = None
+    source_fingerprint: str | None = None
+    export_paths: dict[str, str] = Field(default_factory=dict)
+    stale: bool = False
+    stale_reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -615,6 +892,14 @@ class FigureRecord(ResearchInfraModel):
     path: str = Field(..., min_length=1)
     input_run_ids: list[str] = Field(default_factory=list)
     input_paths: list[str] = Field(default_factory=list)
+    analysis_id: str | None = None
+    plot_type: Literal["line", "bar", "scatter", "errorbar"] | None = None
+    plotting_spec: dict[str, Any] = Field(default_factory=dict)
+    data_fingerprint: str | None = None
+    generation_command: str | None = None
+    output_artifact: ArtifactRecord | None = None
+    stale: bool = False
+    stale_reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -648,10 +933,13 @@ class Experiment(ResearchInfraModel):
     project_id: str = Field(..., min_length=1)
     title: str = Field(..., min_length=1)
     question: str | None = None
+    hypothesis: str | None = None
     method: str | None = None
     baselines: list[str] = Field(default_factory=list)
+    ablations: list[str] = Field(default_factory=list)
     datasets: list[str] = Field(default_factory=list)
     metrics: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
     expected_artifacts: list[str] = Field(default_factory=list)
     status: Literal["planned", "ready", "running", "completed", "blocked", "abandoned"] = "planned"
     created_at: datetime = Field(default_factory=utc_now)
@@ -662,14 +950,45 @@ class Run(ResearchInfraModel):
 
     id: str = Field(..., min_length=1)
     experiment_id: str = Field(..., min_length=1)
+    project_id: str | None = None
+    name: str | None = None
+    group_id: str | None = None
+    sweep_id: str | None = None
+    parent_run_id: str | None = None
+    retry_of_run_id: str | None = None
+    attempt_number: int = Field(default=1, ge=1)
     command: str | None = None
-    status: Literal["queued", "running", "completed", "failed", "cancelled"] = "queued"
+    argv: list[str] = Field(default_factory=list)
+    safe_display_command: str | None = None
+    working_directory: str | None = None
+    environment_overrides: dict[str, str] = Field(default_factory=dict)
+    status: RunStatus = "queued"
     seed: int | None = None
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
+    metric_series: list[MetricObservation] = Field(default_factory=list)
     artifacts: list[str] = Field(default_factory=list)
+    artifact_manifest: list[ArtifactRecord] = Field(default_factory=list)
     notes: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    queued_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    duration_seconds: float | None = Field(default=None, ge=0)
+    exit_code: int | None = None
+    failure_reason: str | None = None
+    stdout_path: str | None = None
+    stderr_path: str | None = None
+    pid: int | None = Field(default=None, ge=1)
+    process_group_id: int | None = Field(default=None, ge=1)
+    git: GitProvenance | None = None
+    configuration: ConfigurationProvenance | None = None
+    runtime_environment: RuntimeEnvironmentProvenance | None = None
+    scheduler: SchedulerProvenance | None = None
+    execution: RemoteExecutionProvenance | None = None
+    external_source: ExternalRunSource | None = None
+    record_fingerprint: str | None = None
+    stale: bool = False
+    stale_reasons: list[str] = Field(default_factory=list)
 
 
 class Draft(ResearchInfraModel):

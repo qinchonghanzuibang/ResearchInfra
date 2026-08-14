@@ -16,9 +16,11 @@ from researchinfra.application.storage import AuditLog, EditableFileService, Saf
 from researchinfra.claims import ClaimService
 from researchinfra.discovery import Inbox
 from researchinfra.documents import DocumentStore
+from researchinfra.experiment_tracking import ExperimentTracker
 from researchinfra.imports import ImportService
 from researchinfra.indexing import WorkspaceIndex
 from researchinfra.model_registry import ModelRegistry
+from researchinfra.remote_execution import RemoteExecutionService, RemoteProfileStore
 from researchinfra.results import ResultRegistry
 from researchinfra.retrieval import SemanticEvidenceEngine, check_numeric_consistency
 from researchinfra.schemas import (
@@ -37,14 +39,13 @@ from researchinfra.workspace_files import (
     content_hash,
     read_yaml_mapping,
     validate_yaml_model,
-    validate_yaml_records,
 )
 
 
 class ResearchWorkbench:
     """High-level, workspace-bound queries and commands for the GUI."""
 
-    def __init__(self, workspace: str | Path) -> None:
+    def __init__(self, workspace: str | Path, *, user_config_dir: str | Path | None = None) -> None:
         self.workspace = require_workspace(workspace)
         self.paths = SafeWorkspacePaths(self.workspace)
         self.audit = AuditLog(self.workspace)
@@ -54,6 +55,11 @@ class ResearchWorkbench:
         self.documents = DocumentStore(self.workspace)
         self.projects = ProjectService(self.workspace)
         self.experiments = ExperimentService(self.workspace)
+        self.experiment_tracker = ExperimentTracker(self.workspace)
+        self.remote_execution = RemoteExecutionService(
+            self.workspace,
+            profile_store=RemoteProfileStore(user_config_dir),
+        )
         self.results = ResultRegistry(self.workspace)
         self.claims = ClaimStore(self.workspace, self.audit)
         self.evidence = EvidenceStore(self.workspace, self.audit)
@@ -81,7 +87,7 @@ class ResearchWorkbench:
         submission_blockers: list[dict[str, Any]] = []
         for project in projects:
             for run in self.list_runs(project.id):
-                if run.status in {"running", "failed"}:
+                if run.status in {"running", "failed", "interrupted"}:
                     running_or_failed.append(
                         {"project_id": project.id, **run.model_dump(mode="json")}
                     )
@@ -159,7 +165,39 @@ class ResearchWorkbench:
                     if item.candidate.duplicate is not None
                 ],
             },
+            "experiment_attention": self._experiment_attention(projects),
         }
+
+    def _experiment_attention(self, projects: list[Project]) -> dict[str, list[dict[str, Any]]]:
+        attention: dict[str, list[dict[str, Any]]] = {
+            "missing_baselines": [],
+            "incomplete_seed_groups": [],
+            "stale_tables": [],
+            "stale_figures": [],
+            "stale_claims": [],
+        }
+        for project in projects:
+            coverage = self.experiment_tracker.coverage(project.id)
+            attention["missing_baselines"].extend(
+                {"project_id": project.id, "baseline_id": item}
+                for item in coverage["missing_baselines"]
+            )
+            for family, seeds in coverage["seed_coverage"].items():
+                if seeds["missing"]:
+                    attention["incomplete_seed_groups"].append(
+                        {"project_id": project.id, "family": family, **seeds}
+                    )
+            stale = self.experiment_tracker.inspect_stale(project.id)
+            attention["stale_tables"].extend(
+                {"project_id": project.id, **item} for item in stale["tables"] if item["stale"]
+            )
+            attention["stale_figures"].extend(
+                {"project_id": project.id, **item} for item in stale["figures"] if item["stale"]
+            )
+            attention["stale_claims"].extend(
+                {"project_id": project.id, **item} for item in stale["affected_claims"]
+            )
+        return attention
 
     def onboarding_steps(self) -> list[dict[str, Any]]:
         """Derive first-run progress from real canonical workspace objects."""
@@ -356,6 +394,17 @@ class ResearchWorkbench:
                 item.model_dump(mode="json")
                 for item in AgentTaskService(self.workspace).list(project.id)
             ],
+            "run_groups": [
+                item.model_dump(mode="json")
+                for item in self.experiment_tracker.list_groups(project.id)
+            ],
+            "analyses": [
+                item.model_dump(mode="json")
+                for item in self.experiment_tracker.list_analyses(project.id)
+            ],
+            "coverage": self.experiment_tracker.coverage(project.id),
+            "stale_state": self.experiment_tracker.inspect_stale(project.id),
+            "experiment_capabilities": self.experiment_tracker.capabilities(),
         }
 
     def create_project(self, **values: str | None) -> Project:
@@ -403,6 +452,25 @@ class ResearchWorkbench:
                 "project_id": project.id,
                 "title": experiment_id.replace("-", " ").title(),
                 "status": _experiment_status(experiment_id, runs),
+                "question": project.research_question,
+                "hypothesis": project.thesis,
+                "datasets": sorted(
+                    {
+                        dataset
+                        for run in runs
+                        if run.experiment_id == experiment_id and run.configuration
+                        for dataset in run.configuration.dataset_ids
+                    }
+                ),
+                "metrics": sorted(
+                    {
+                        name
+                        for run in runs
+                        if run.experiment_id == experiment_id
+                        for name in run.metrics
+                    }
+                ),
+                "risks": project.risks,
                 "baselines": baseline_data.get("baselines", []),
                 "ablations": ablation_data.get("ablations", []),
                 "run_count": sum(run.experiment_id == experiment_id for run in runs),
@@ -414,14 +482,7 @@ class ResearchWorkbench:
         ]
 
     def list_runs(self, project_id: str) -> list[Run]:
-        project = self.projects.get(project_id)
-        path = self.projects.path_for(project) / "experiments" / "run_registry.yaml"
-        return validate_yaml_records(
-            read_yaml_mapping(path),
-            key="runs",
-            model_type=Run,
-            path=path,
-        )
+        return self.experiment_tracker.list_runs(project_id)
 
     def result_summary(self, project_id: str) -> dict[str, Any]:
         project = self.projects.get(project_id)
@@ -549,6 +610,13 @@ class ResearchWorkbench:
         metrics = {str(item["id"]): item for item in summary["metrics"]}
         tables = {str(item["id"]): item for item in summary["tables"]}
         runs = {item.id: item for item in self.list_runs(project_id)}
+        stale = self.experiment_tracker.inspect_stale(project_id)
+        stale_ids = {
+            item["id"]
+            for category in ("analyses", "tables", "figures")
+            for item in stale[category]
+            if item["stale"]
+        }
         structured: list[dict[str, Any]] = []
         for link in claim.evidence:
             if link.kind == "metric" and link.ref in metrics:
@@ -564,27 +632,49 @@ class ResearchWorkbench:
                         }
                     )
             elif link.kind == "run" and link.ref in runs:
-                for name, value in runs[link.ref].metrics.items():
+                selected = runs[link.ref]
+                names = set(selected.metrics) | {item.name for item in selected.metric_series}
+                for name in sorted(names):
+                    observations = [item for item in selected.metric_series if item.name == name]
+                    value = observations[-1].value if observations else selected.metrics.get(name)
                     if isinstance(value, (int, float)) and not isinstance(value, bool):
                         structured.append(
                             {"id": f"{link.ref}:{name}", "value": value, "unit": None}
                         )
             elif link.kind == "table" and link.ref in tables:
-                for row_index, row in enumerate(tables[link.ref].get("rows", [])):
-                    for column, value in row.items():
+                cells = tables[link.ref].get("cell_provenance", {})
+                if cells:
+                    for cell_id, cell in cells.items():
+                        value = cell.get("value")
                         if isinstance(value, (int, float)) and not isinstance(value, bool):
                             structured.append(
                                 {
-                                    "id": f"{link.ref}:{row_index}:{column}",
+                                    "id": f"{link.ref}:{cell_id}",
                                     "value": value,
                                     "unit": None,
+                                    "contributing_run_ids": cell.get("contributing_run_ids", []),
+                                    "analysis_id": cell.get("analysis_id"),
                                 }
                             )
+                else:
+                    for row_index, row in enumerate(tables[link.ref].get("rows", [])):
+                        for column, value in row.items():
+                            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                                structured.append(
+                                    {
+                                        "id": f"{link.ref}:{row_index}:{column}",
+                                        "value": value,
+                                        "unit": None,
+                                    }
+                                )
         result = check_numeric_consistency(claim.text, structured)
+        stale_evidence = sorted(link.ref for link in claim.evidence if link.ref in stale_ids)
         return {
             **result.model_dump(mode="json"),
             "structured_evidence": structured,
-            "needs_human_verification": result.status != "match",
+            "stale_evidence": stale_evidence,
+            "warning": "Evidence changed — verification required." if stale_evidence else None,
+            "needs_human_verification": result.status != "match" or bool(stale_evidence),
         }
 
     def update_claim(self, claim_id: str, changes: dict[str, Any]) -> Claim:
@@ -775,15 +865,33 @@ class ResearchWorkbench:
                     metric_id = f"metric-{run.id}-{_slug(metric_name)}"
                     node(metric_id, "metric", metric_name)
                     edge(metric_id, run.id, "generated from")
+                for artifact in run.artifact_manifest:
+                    node(artifact.id, "artifact", Path(artifact.path).name, artifact.path)
+                    edge(artifact.id, run.id, "generated from")
+            for analysis in self.experiment_tracker.list_analyses(project.id):
+                node(
+                    analysis.id,
+                    "analysis",
+                    analysis.title,
+                    self.paths.relative(
+                        project_path / "experiments" / "analyses" / f"{analysis.id}.yaml"
+                    ),
+                )
+                for run_id in analysis.run_ids:
+                    edge(analysis.id, run_id, "aggregates")
             summary = self.result_summary(project.id)
             for table in summary["tables"]:
                 node(table["id"], "table", table["title"], table["path"])
                 for run_id in table["source_run_ids"]:
                     edge(table["id"], run_id, "generated from")
+                if table.get("analysis_id"):
+                    edge(table["id"], table["analysis_id"], "generated from")
             for figure in summary["figures"]:
                 node(figure["id"], "figure", figure["title"], figure["path"])
                 for run_id in figure["input_run_ids"]:
                     edge(figure["id"], run_id, "generated from")
+                if figure.get("analysis_id"):
+                    edge(figure["id"], figure["analysis_id"], "generated from")
             for claim in self.list_claims(project.id):
                 node(claim["id"], "claim", claim["text"][:90])
                 edge(claim["id"], project.id, "belongs to")
@@ -850,7 +958,16 @@ class ResearchWorkbench:
         elif kind == "reading":
             if not (self.workspace / "memory" / "readings" / reference / "metadata.yaml").exists():
                 raise EvidenceStoreError(f"Reading not found: {reference}")
-        elif kind in {"run", "experiment", "metric", "table", "figure", "agent_task"}:
+        elif kind in {
+            "run",
+            "experiment",
+            "metric",
+            "analysis",
+            "artifact",
+            "table",
+            "figure",
+            "agent_task",
+        }:
             graph = self.evidence_graph()
             if reference not in {str(item["id"]) for item in graph["nodes"]}:
                 raise EvidenceStoreError(f"Evidence reference not found: {kind}:{reference}")
@@ -871,6 +988,6 @@ def _experiment_status(experiment_id: str, runs: list[Run]) -> str:
         return "running"
     if any(run.status == "failed" for run in matching):
         return "blocked"
-    if matching and all(run.status == "completed" for run in matching):
+    if matching and all(run.status in {"completed", "imported"} for run in matching):
         return "completed"
     return "planned"

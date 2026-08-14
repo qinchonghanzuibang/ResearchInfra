@@ -461,7 +461,7 @@ class RetrievalCorpus:
                     *project_path.glob("draft/*.md"),
                     *project_path.glob("draft/*.tex"),
                     *project_path.glob("paper/**/*.tex"),
-                    *project_path.glob("experiments/*.yaml"),
+                    *project_path.glob("experiments/**/*.yaml"),
                     *project_path.glob("tables/*.yaml"),
                     *project_path.glob("figures/*.yaml"),
                 }
@@ -1675,6 +1675,14 @@ def _path_object_type(path: Path) -> str:
     if "draft" in path.parts or path.suffix.lower() == ".tex":
         return "draft"
     if "experiments" in path.parts:
+        if "analyses" in path.parts:
+            return "analysis"
+        if "groups" in path.parts:
+            return "run_group"
+        if "runs" in path.parts or path.name == "run_registry.yaml":
+            return "run"
+        if path.name in {"experiment.yaml", "experiments.yaml"}:
+            return "experiment"
         return "run"
     if "tables" in path.parts:
         return "table"

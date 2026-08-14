@@ -88,6 +88,14 @@ Vitest suite uses mocked API responses for the shell, launcher, onboarding,
 Import Hub, dashboard, inbox, Library, project, claim/evidence, graph,
 draft-conflict, and settings flows.
 
+Experiment tests use `tests/fixtures/mini_experiment.py` for real CPU success,
+failure, cancellation, logs, structured metrics, artifact hashing, grouping,
+analysis/table/figure generation, claim checks, and stale propagation. Remote
+tests inject a deterministic backend for direct SSH and Slurm lifecycle,
+restart reconciliation, Git mismatch, remote Conda, logs, metric refresh,
+artifact references/fetch, unavailable hosts, stale jobs, and credential
+redaction; CI never needs an SSH server, GPU, or local Slurm installation.
+
 Playwright starts the real packaged-style FastAPI/Vite build and runs Chromium
 against temporary workspaces. `test:e2e` covers launcher, PDF extraction,
 bibliography correction, hash duplicates, evidence saving, and security/error

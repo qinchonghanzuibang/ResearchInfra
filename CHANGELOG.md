@@ -7,6 +7,16 @@ layout changes explicit.
 
 ## Unreleased
 
+- Add a remote-server-first reproducible experiment layer with secret-free OS
+  user profiles, system OpenSSH, remote Slurm, durable manifests, restart-safe
+  reconciliation, local/remote Git comparison, remote Conda/GPU provenance,
+  bounded logs, and selective metric/artifact synchronization.
+- Add backward-compatible rich Run provenance, guarded local debugging,
+  JSON/JSONL/CSV/YAML/TensorBoard/W&B/MLflow import, artifact mutation checks,
+  explicit run grouping, aggregation and conservative comparisons, coverage
+  matrices, durable analyses, cell-level table provenance, reproducible figures,
+  and downstream stale-evidence warnings.
+
 - Add the local Workspace Launcher with recent workspaces, create/open/switch
   flows, OS-native preferences, and remote-binding restrictions.
 - Add adaptive first-run onboarding and useful empty states without fabricating
