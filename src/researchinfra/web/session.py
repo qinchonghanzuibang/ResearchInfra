@@ -9,14 +9,13 @@ from typing import Any
 from researchinfra.application.preferences import ApplicationPreferences
 from researchinfra.application.services import ResearchWorkbench
 from researchinfra.workspace import (
+    SUPPORTED_SCHEMA_VERSION,
     WorkspaceConfigError,
     WorkspaceError,
     init_workspace,
     load_workspace_config,
     require_workspace,
 )
-
-SUPPORTED_SCHEMA_VERSION = "0.1"
 
 
 class NoWorkspaceSelectedError(WorkspaceError):

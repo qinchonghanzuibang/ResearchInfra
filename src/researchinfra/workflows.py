@@ -126,9 +126,19 @@ class ProjectService:
     def get(self, project_id: str) -> Project:
         """Return a project by id or slug."""
 
-        direct = self.projects_dir / project_id / "project.yaml"
-        if direct.exists():
-            return validate_yaml_model(Project, _read_yaml(direct), path=direct)
+        candidates = (project_id, project_id.removeprefix("project-"))
+        for candidate in dict.fromkeys(candidates):
+            if not candidate or _slug(candidate) != candidate:
+                continue
+            direct = self.projects_dir / candidate / "project.yaml"
+            if direct.exists():
+                project = validate_yaml_model(Project, _read_yaml(direct), path=direct)
+                if (
+                    candidate == project_id
+                    or project.id == project_id
+                    or _slug(project.title) == project_id
+                ):
+                    return project
         for project in self.list():
             if project.id == project_id or _slug(project.title) == project_id:
                 return project

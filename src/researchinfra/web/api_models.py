@@ -74,6 +74,34 @@ class OnboardingUpdateRequest(BaseModel):
     completed: bool
 
 
+class PluginConfigurationRequest(BaseModel):
+    workspace: dict[str, Any] = Field(default_factory=dict)
+    user: dict[str, Any] = Field(default_factory=dict)
+    secret_environment: dict[str, str] = Field(default_factory=dict)
+
+
+class MigrationApplyRequest(BaseModel):
+    confirmed: bool = False
+
+
+class BackupCreateRequest(BaseModel):
+    output: str = Field(min_length=1)
+    include_pdfs: bool = False
+    include_artifacts: bool = False
+    confirmed: bool = False
+
+
+class RestorePreviewRequest(BaseModel):
+    archive: str = Field(min_length=1)
+    destination: str = Field(min_length=1)
+
+
+class RestoreApplyRequest(RestorePreviewRequest):
+    overwrite: bool = False
+    migrate: bool = False
+    confirmed: bool = False
+
+
 class BibliographyImportRequest(BaseModel):
     content: str = Field(min_length=1)
     filename: str = "bibliography.bib"

@@ -27,10 +27,12 @@ docs/                  Workspace-local documentation
 ```
 
 The hidden `.researchinfra/workspace.yaml` file stores the workspace config.
-It includes directory mappings, disabled model-provider extension points, and
-agent backend configuration. Installed CLI backends and explicit API endpoints
-report readiness honestly. Store only credential environment-variable names,
-never credential values, in workspace files.
+It includes directory mappings, executable model-provider adapter configuration, and
+agent backend configuration. Installed CLI backends and explicit API endpoints report
+readiness honestly. Store only credential environment-variable names, never credential
+values, in workspace files. Installed plugin settings use
+`.researchinfra/extensions.yaml` only for ordinary portable values; enable switches and
+user settings remain outside the scientific workspace.
 
 Feed registry records are stored in `.researchinfra/feeds.yaml`; discovered
 inbox items are stored in `.researchinfra/inbox.yaml`; promoted source records
@@ -95,3 +97,8 @@ Use `researchinfra init <workspace> --force` to restore only missing starter
 files. It does not overwrite existing config or user files. Use
 `researchinfra init <workspace> --reinitialize --yes` only when you explicitly
 want to replace generated configuration and starter files.
+
+Use `researchinfra doctor --workspace <workspace>` for read-only diagnosis,
+`researchinfra migrate --workspace <workspace> --preview` before a schema update, and
+`researchinfra backup` / `researchinfra restore` for hash-verified portability. Derived
+caches and secret-like files are excluded from backups by default.

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
-from researchinfra.models.adapters import OpenAICompatibleProvider, redact_sensitive_text
+from researchinfra.models.adapters import provider_class, redact_sensitive_text
 from researchinfra.schemas import ModelProviderConfig, ProviderKind, WorkspaceConfig
 from researchinfra.workspace import WorkspaceError, load_workspace_config
 from researchinfra.workspace_files import write_yaml
@@ -145,6 +144,8 @@ class ModelRegistry:
         return None
 
     def _provider_row(self, provider: ModelProviderConfig) -> dict[str, Any]:
+        adapter = provider_class(provider.provider)(provider)
+        status = self._status_for(provider)
         return {
             "id": provider.id,
             "provider": provider.provider,
@@ -153,91 +154,39 @@ class ModelRegistry:
             "base_url": redact_sensitive_text(provider.base_url or ""),
             "environment": sorted(provider.environment),
             "parameters": sorted(provider.parameters),
+            "capabilities": sorted(adapter.capabilities),
+            "configured": status["configured"],
+            "readiness_message": status["message"],
         }
 
     def _status_for(self, provider: ModelProviderConfig) -> dict[str, Any]:
-        if provider.provider == "openai-compatible":
-            status = OpenAICompatibleProvider(provider).status()
-            instructions = (
-                "Set OPENAI_API_KEY and optionally OPENAI_BASE_URL/OPENAI_MODEL, or set a "
-                "model default with `researchinfra model set-default`."
-            )
+        adapter = provider_class(provider.provider)(provider)
+        status_method = getattr(adapter, "status", None)
+        if not callable(status_method):
             return {
-                "configured": bool(status["configured"]),
-                "api_key": status["api_key"],
-                "base_url": status["base_url"],
-                "model": status["model"],
-                "can_execute": bool(status["configured"]),
-                "message": "OpenAI-compatible configuration is ready."
-                if status["configured"]
-                else instructions,
-            }
-
-        if provider.provider == "litellm":
-            configured = bool(
-                (provider.base_url or os.environ.get("LITELLM_BASE_URL")) and provider.model
-            )
-            return {
-                "configured": configured,
+                "configured": False,
                 "can_execute": False,
-                "message": "Configure a LiteLLM proxy/base_url and model."
-                if not configured
-                else "LiteLLM is configured but has no executable adapter in ResearchInfra 0.1. "
-                "Use an OpenAI-compatible endpoint or add a LiteLLM adapter.",
+                "capabilities": sorted(adapter.capabilities),
+                "message": f"Provider `{provider.provider}` has no readiness hook.",
             }
-
-        if provider.provider == "ollama":
-            configured = bool(provider.model)
-            return {
-                "configured": configured,
-                "can_execute": False,
-                "message": "Install Ollama, start `ollama serve`, pull a model, and set a model "
-                "default. ResearchInfra 0.1 has no executable Ollama adapter yet."
-                if not configured
-                else "Ollama is configured but has no executable adapter in ResearchInfra 0.1. "
-                "Use an OpenAI-compatible endpoint or add an Ollama adapter.",
-            }
-
-        if provider.provider == "anthropic":
-            configured = bool(os.environ.get("ANTHROPIC_API_KEY") and provider.model)
-            return {
-                "configured": configured,
-                "api_key": "set" if os.environ.get("ANTHROPIC_API_KEY") else "missing",
-                "can_execute": False,
-                "message": "Set ANTHROPIC_API_KEY and a model. ResearchInfra 0.1 has no "
-                "executable Anthropic adapter yet."
-                if not configured
-                else "Anthropic is configured but has no executable adapter in ResearchInfra 0.1. "
-                "Use an OpenAI-compatible endpoint or add an Anthropic adapter.",
-            }
-
-        if provider.provider == "openrouter":
-            configured = bool(os.environ.get("OPENROUTER_API_KEY") and provider.model)
-            return {
-                "configured": configured,
-                "api_key": "set" if os.environ.get("OPENROUTER_API_KEY") else "missing",
-                "can_execute": False,
-                "message": "Set OPENROUTER_API_KEY and a model. ResearchInfra 0.1 has no "
-                "executable OpenRouter adapter yet."
-                if not configured
-                else "OpenRouter is configured but has no executable adapter in ResearchInfra 0.1. "
-                "Use an OpenAI-compatible endpoint or add an OpenRouter adapter.",
-            }
-
-        if provider.provider == "vllm":
-            configured = bool(provider.base_url and provider.model)
-            return {
-                "configured": configured,
-                "can_execute": False,
-                "message": "Run a vLLM OpenAI-compatible server and set base_url/model. "
-                "ResearchInfra 0.1 has no dedicated vLLM adapter yet."
-                if not configured
-                else "vLLM is configured but has no executable adapter in ResearchInfra 0.1. "
-                "Use an OpenAI-compatible provider config for the server endpoint.",
-            }
-
+        status = status_method()
+        configured = bool(status.get("configured"))
+        requirements = {
+            "openai-compatible": "OPENAI_API_KEY and a model",
+            "anthropic": "ANTHROPIC_API_KEY and a model",
+            "openrouter": "OPENROUTER_API_KEY and a model",
+            "ollama": "an Ollama model and reachable local server",
+            "vllm": "a vLLM model and reachable local server",
+            "litellm": "a LiteLLM model and reachable proxy",
+        }
         return {
-            "configured": False,
-            "can_execute": False,
-            "message": f"Unsupported provider kind: {provider.provider}",
+            **status,
+            "configured": configured,
+            "can_execute": configured,
+            "message": f"{provider.provider} configuration is ready."
+            if configured
+            else (
+                f"Complete {requirements.get(provider.provider, 'the required settings')} "
+                f"for `{provider.provider}`. Credential values remain outside the workspace."
+            ),
         }

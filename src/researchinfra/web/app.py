@@ -33,6 +33,7 @@ from researchinfra.experiment_tracking import (
     ExecutionUnavailableError,
     ExperimentTrackingError,
 )
+from researchinfra.extensions import ExtensionManager
 from researchinfra.imports import (
     ImportBatchNotFoundError,
     ImportLimitError,
@@ -40,6 +41,7 @@ from researchinfra.imports import (
     ImportRemoteError,
     ImportServiceError,
 )
+from researchinfra.lifecycle import MigrationService, WorkspaceBackup, WorkspaceDoctor
 from researchinfra.models.adapters import redact_sensitive_text
 from researchinfra.remote_execution import RemoteConnectionError, RemoteExecutionError
 from researchinfra.results import ResultRegistry
@@ -69,6 +71,7 @@ from researchinfra.web.api_models import (
     ApiErrorResponse,
     ArtifactRefreshRequest,
     AssistantAskRequest,
+    BackupCreateRequest,
     BibliographyImportRequest,
     CandidateClaimAcceptanceRequest,
     CandidateClaimExtractionRequest,
@@ -91,6 +94,7 @@ from researchinfra.web.api_models import (
     ImportCandidateUpdateRequest,
     LiteratureComparisonRequest,
     LiteratureComparisonSaveRequest,
+    MigrationApplyRequest,
     MlflowImportRequest,
     MlflowPreviewRequest,
     NumericClaimCheckRequest,
@@ -102,6 +106,7 @@ from researchinfra.web.api_models import (
     PaperPhaseRequest,
     PaperSnapshotRequest,
     PaperUpdateRequest,
+    PluginConfigurationRequest,
     ProjectCreateRequest,
     ProjectResponse,
     ProjectUpdateRequest,
@@ -111,6 +116,8 @@ from researchinfra.web.api_models import (
     RemoteMetricRefreshRequest,
     RemoteProfileRequest,
     RemoteSubmitRequest,
+    RestoreApplyRequest,
+    RestorePreviewRequest,
     ReviewConcernUpdateRequest,
     ReviewImportRequest,
     ReviewPreviewRequest,
@@ -1988,12 +1995,108 @@ def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIR
         return {"item": item.model_dump(mode="json")}
 
     @router.get("/evidence-graph", response_model=EvidenceGraphResponse)
-    def evidence_graph(project_id: str | None = None) -> dict[str, Any]:
-        return workbench.evidence_graph(project_id=project_id)
+    def evidence_graph(
+        project_id: str | None = None, limit: int = Query(default=1_000, ge=50, le=5_000)
+    ) -> dict[str, Any]:
+        return workbench.evidence_graph(project_id=project_id, limit=limit)
 
     @router.get("/settings", response_model=ObjectResponse)
     def settings() -> dict[str, Any]:
         return {"item": workbench.settings()}
+
+    @router.get("/plugins", response_model=CollectionResponse)
+    def plugins() -> dict[str, Any]:
+        items = ExtensionManager(
+            workbench.workspace, preferences_dir=workbench.preferences.config_dir
+        ).list()
+        return {"items": items, "total": len(items)}
+
+    @router.get("/plugins/{plugin_id}", response_model=ObjectResponse)
+    def plugin(plugin_id: str) -> dict[str, Any]:
+        item = ExtensionManager(
+            workbench.workspace, preferences_dir=workbench.preferences.config_dir
+        ).show(plugin_id)
+        return {"item": item}
+
+    @router.post("/plugins/{plugin_id}/enable", response_model=ObjectResponse)
+    def enable_plugin(plugin_id: str) -> dict[str, Any]:
+        item = ExtensionManager(
+            workbench.workspace, preferences_dir=workbench.preferences.config_dir
+        ).enable(plugin_id)
+        return {"item": item}
+
+    @router.post("/plugins/{plugin_id}/disable", response_model=ObjectResponse)
+    def disable_plugin(plugin_id: str) -> dict[str, Any]:
+        item = ExtensionManager(
+            workbench.workspace, preferences_dir=workbench.preferences.config_dir
+        ).disable(plugin_id)
+        return {"item": item}
+
+    @router.post("/plugins/{plugin_id}/test", response_model=ObjectResponse)
+    def test_plugin(plugin_id: str) -> dict[str, Any]:
+        item = ExtensionManager(
+            workbench.workspace, preferences_dir=workbench.preferences.config_dir
+        ).test(plugin_id)
+        return {"item": item}
+
+    @router.put("/plugins/{plugin_id}/config", response_model=ObjectResponse)
+    def configure_plugin(plugin_id: str, payload: PluginConfigurationRequest) -> dict[str, Any]:
+        item = ExtensionManager(
+            workbench.workspace, preferences_dir=workbench.preferences.config_dir
+        ).configure(
+            plugin_id,
+            workspace=payload.workspace,
+            user=payload.user,
+            secret_environment=payload.secret_environment,
+        )
+        return {"item": item}
+
+    @router.get("/doctor", response_model=ObjectResponse)
+    def doctor() -> dict[str, Any]:
+        return {
+            "item": WorkspaceDoctor(
+                workbench.workspace, preferences_dir=workbench.preferences.config_dir
+            ).run()
+        }
+
+    @router.get("/migrations/preview", response_model=ObjectResponse)
+    def migration_preview() -> dict[str, Any]:
+        return {"item": MigrationService(workbench.workspace).preview()}
+
+    @router.post("/migrations", response_model=ObjectResponse)
+    def migrate_workspace(payload: MigrationApplyRequest) -> dict[str, Any]:
+        _require_confirmed(payload.confirmed, "Workspace migration")
+        _require_local_execution(execution_enabled)
+        return {"item": MigrationService(workbench.workspace).migrate()}
+
+    @router.post("/backups", response_model=ObjectResponse)
+    def create_backup(payload: BackupCreateRequest) -> dict[str, Any]:
+        _require_confirmed(payload.confirmed, "Workspace backup")
+        _require_local_execution(execution_enabled)
+        return {
+            "item": WorkspaceBackup(workbench.workspace).create(
+                payload.output,
+                include_pdfs=payload.include_pdfs,
+                include_artifacts=payload.include_artifacts,
+            )
+        }
+
+    @router.post("/restore/preview", response_model=ObjectResponse)
+    def restore_preview(payload: RestorePreviewRequest) -> dict[str, Any]:
+        return {"item": WorkspaceBackup.inspect(payload.archive, payload.destination)}
+
+    @router.post("/restore", response_model=ObjectResponse)
+    def restore_workspace(payload: RestoreApplyRequest) -> dict[str, Any]:
+        _require_confirmed(payload.confirmed, "Workspace restore")
+        _require_local_execution(execution_enabled)
+        return {
+            "item": WorkspaceBackup.restore(
+                payload.archive,
+                payload.destination,
+                overwrite=payload.overwrite,
+                migrate=payload.migrate,
+            )
+        }
 
     return router
 
@@ -2020,6 +2123,11 @@ def _require_local_execution(enabled: bool) -> None:
         raise LocalExecutionDisabledError(
             "Local experiment execution is disabled for non-loopback server bindings."
         )
+
+
+def _require_confirmed(confirmed: bool, operation: str) -> None:
+    if not confirmed:
+        raise ValueError(f"{operation} requires explicit confirmation.")
 
 
 async def _watch_workspace(workbench: ResearchWorkbench, stop_event: asyncio.Event) -> None:

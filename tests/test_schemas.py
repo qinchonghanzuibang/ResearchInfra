@@ -176,7 +176,7 @@ def test_core_schemas_validate_minimal_objects() -> None:
     assert claim_evidence.status == "partial"
     assert agent_task.task_type == "writing"
     assert skill.name == "paper_card"
-    assert workspace.schema_version == "0.1"
+    assert workspace.schema_version == "0.2"
 
 
 def test_schemas_reject_unknown_fields() -> None:

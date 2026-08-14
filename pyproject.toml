@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "researchinfra"
-version = "0.1.0"
+version = "0.2.0"
 description = "A file-first, AI-native research operating system for human and agent research workflows."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,6 +33,8 @@ classifiers = [
 ]
 dependencies = [
   "matplotlib>=3.8,<4",
+  "mcp>=2,<3",
+  "packaging>=24,<27",
   "platformdirs>=4.3,<5",
   "pydantic>=2.6,<3",
   "pypdf>=5,<7",
@@ -58,6 +60,12 @@ experiments = [
 
 [project.scripts]
 researchinfra = "researchinfra.cli:main"
+
+[project.entry-points."researchinfra.plugins"]
+reference-importer = "researchinfra.extensions.reference:importer_plugin"
+reference-models = "researchinfra.extensions.reference:model_plugin"
+reference-checker = "researchinfra.extensions.reference:checker_plugin"
+reference-venue = "researchinfra.extensions.reference:venue_plugin"
 
 [project.urls]
 Homepage = "https://github.com/qinchonghanzuibang/ResearchInfra"

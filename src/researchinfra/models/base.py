@@ -11,10 +11,11 @@ from researchinfra.schemas import ModelProviderConfig
 
 @dataclass(frozen=True)
 class ModelProviderResult:
-    """Provider response envelope used by future concrete adapters."""
+    """Provider response envelope with normalized usage metadata."""
 
     text: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    usage: dict[str, int | float] = field(default_factory=dict)
 
 
 class ModelProviderConfigurationError(RuntimeError):
@@ -39,6 +40,33 @@ class ModelProvider(ABC):
     def provider_id(self) -> str:
         return self.config.id
 
+    @property
+    def capabilities(self) -> frozenset[str]:
+        """Return only capabilities actually implemented by the adapter."""
+
+        return frozenset({"chat"})
+
     @abstractmethod
     def complete(self, prompt: str, **kwargs: Any) -> ModelProviderResult:
         """Return a completion for a prompt."""
+
+    def structured(self, prompt: str, **kwargs: Any) -> dict[str, Any]:
+        """Return validated JSON when the adapter advertises structured output."""
+
+        raise ModelProviderConfigurationError(
+            f"Provider `{self.provider_id}` does not implement structured output."
+        )
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        """Return embeddings when the adapter advertises them."""
+
+        raise ModelProviderConfigurationError(
+            f"Provider `{self.provider_id}` does not implement embeddings."
+        )
+
+    def stream(self, prompt: str, **kwargs: Any) -> Any:
+        """Yield text deltas when the adapter advertises streaming."""
+
+        raise ModelProviderConfigurationError(
+            f"Provider `{self.provider_id}` does not implement streaming."
+        )

@@ -145,8 +145,8 @@ def test_cli_renders_pydantic_errors_without_traceback(tmp_path, capsys) -> None
     assert "Traceback" not in captured.err
 
 
-def test_placeholder_default_is_honestly_rejected(tmp_path, capsys, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-value")
+def test_anthropic_default_requires_external_credentials(tmp_path, capsys, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     workspace = tmp_path / "workspace"
     assert run(["init", str(workspace)]) == 0
     capsys.readouterr()
@@ -192,14 +192,14 @@ def test_placeholder_default_is_honestly_rejected(tmp_path, capsys, monkeypatch)
     assert status_code == 2
     assert "provider: anthropic" in status_output
     assert "can_execute: false" in status_output
-    assert "secret-value" not in status_output
+    assert "ANTHROPIC_API_KEY" in status_output
 
     before = sorted((workspace / "memory" / "readings").iterdir())
     read_code = run(["paper", "read", source_id, "--workspace", str(workspace), "--mode", "skim"])
     read_error = capsys.readouterr().err
 
     assert read_code == 2
-    assert "`anthropic` provider is selected for `reading`" in read_error
+    assert "ANTHROPIC_API_KEY" in read_error
     assert "OPENAI_API_KEY" not in read_error
     assert sorted((workspace / "memory" / "readings").iterdir()) == before
 

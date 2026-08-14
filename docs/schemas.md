@@ -109,11 +109,16 @@ lifecycle. `TableRecord` and `FigureRecord` also retain draft occurrences and
 accepted fingerprints. These records point to canonical prose and scientific
 state; they do not move paper text into a database.
 
-`WorkspaceConfig` includes model provider placeholders and a `model_defaults`
-map for task-specific defaults such as `reading`, `writing`, `reasoning`, and
-`cheap`. Credentials should not be stored in config files.
+`WorkspaceConfig` includes executable model-provider adapter configuration and a
+`model_defaults` map for task-specific defaults such as `reading`, `writing`,
+`reasoning`, `cheap`, and `embedding`. Credentials must not be stored in config files.
+Unknown top-level workspace fields are retained so an ordered migration never silently
+destroys data it does not understand.
 
 ## Compatibility
 
-The initial schema version is `0.1`. Future versions should include migrations
-when object formats change in incompatible ways.
+The current schema version is `0.2`; `0.1` remains a supported migration source.
+`researchinfra migrate --preview` shows the ordered plan without mutation. Applying a
+migration creates a backup and report first, is idempotent, and leaves an explicit
+marker for recovery after interruption. Newer-than-supported workspaces are rejected
+before ordinary services operate.

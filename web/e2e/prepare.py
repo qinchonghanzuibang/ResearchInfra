@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from researchinfra.agent_runtime import AgentRuntimeService
 from researchinfra.experiment_tracking import ExperimentTracker
+from researchinfra.lifecycle import SyntheticWorkspaceBenchmark
 from researchinfra.paper_workspace import PaperWorkspaceService
 from researchinfra.remote_execution import RemoteProfileStore
 from researchinfra.schemas import (
@@ -37,6 +39,9 @@ def main() -> None:
     ROOT.mkdir(mode=0o700)
     shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "visual-workspace")
     shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "agent-workspace")
+    shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "platform-workspace")
+    SyntheticWorkspaceBenchmark.generate(ROOT / "large-workspace", scale=0.101)
+    expand_large_workspace(ROOT / "large-workspace")
     add_agent_workflow_fixture(ROOT / "agent-workspace")
     add_visual_comparison_document(ROOT / "visual-workspace")
     add_visual_experiment(ROOT / "visual-workspace")
@@ -61,6 +66,67 @@ def main() -> None:
     )
     with (ROOT / "oversized.txt").open("wb") as handle:
         handle.truncate(101 * 1024 * 1024)
+
+
+def expand_large_workspace(workspace: Path) -> None:
+    """Concentrate generated records so every bounded GUI list crosses its first page."""
+
+    project = workspace / "projects" / "bench-000"
+    project_path = project / "project.yaml"
+    project_data = json.loads(project_path.read_text(encoding="utf-8"))
+
+    registry_path = project / "experiments" / "run_registry.yaml"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    template_run = registry["runs"][0]
+    registry["runs"] = [
+        {
+            **template_run,
+            "id": f"run-bench-000-{index:05d}",
+            "seed": index,
+            "metrics": {"accuracy": 0.5 + (index % 50) / 100},
+        }
+        for index in range(250)
+    ]
+    registry_path.write_text(json.dumps(registry, separators=(",", ":")) + "\n", encoding="utf-8")
+
+    claim_ids = [f"claim-bench-000-{index:04d}" for index in range(250)]
+    project_data["claims"] = claim_ids
+    project_path.write_text(
+        json.dumps(project_data, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
+    claim_path = project / "claims" / "claim_evidence.yaml"
+    claim_path.write_text(
+        json.dumps(
+            {
+                "project_id": "project-bench-000",
+                "claims": [
+                    {
+                        "claim_id": claim_id,
+                        "text": claim_id,
+                        "status": "missing",
+                        "evidence": [],
+                        "warnings": ["Synthetic benchmark fixture; no evidence attached."],
+                    }
+                    for claim_id in claim_ids
+                ],
+            },
+            separators=(",", ":"),
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    task_directory = project / "agents" / "tasks"
+    task_template = json.loads(next(task_directory.glob("*.yaml")).read_text(encoding="utf-8"))
+    for index in range(110):
+        task = {
+            **task_template,
+            "id": f"task-bench-000-extra-{index:04d}",
+            "title": f"Synthetic paginated task {index}",
+        }
+        (task_directory / f"{task['id']}.yaml").write_text(
+            json.dumps(task, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
 
 
 def write_text_pdf(path: Path, text: str, title: str) -> None:
