@@ -161,6 +161,13 @@ class ProjectService:
         project = self.get(project_id)
         return self._append_link(project, "sources", source_id, f"source:{source_id}")
 
+    def add_claim(self, project_id: str, claim_id: str) -> Project:
+        """Link an explicitly accepted canonical claim to a project."""
+
+        self._require_file(self.workspace / "memory" / "claims" / f"{claim_id}.yaml", "Claim")
+        project = self.get(project_id)
+        return self._append_link(project, "claims", claim_id, f"claim:{claim_id}")
+
     def status(self, project_id: str) -> str:
         """Render a compact project status summary."""
 

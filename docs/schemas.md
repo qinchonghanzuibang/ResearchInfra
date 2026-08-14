@@ -92,10 +92,15 @@ the file-first experiment workflow. These schemas record proposed comparisons,
 missing evidence, user-provided run metrics, table cell evidence, figure inputs,
 and claim-to-evidence status without fabricating results.
 
-`AgentTask` records include task type, project id, context files, expected
-outputs, constraints, `safe_commands`, verification commands, and suggested
-backend. Shell execution can use only commands already present in
-`safe_commands` and still requires explicit approval.
+`AgentTask` remains backward-compatible while adding parent/child and dependency
+links, priority/owner, backend/model/capabilities, workspace/repository/remote
+experiment scope, exact context selection, expected outputs, constraints,
+`safe_commands`, verification/output/approval/retry policies, budgets, current
+state, attempt summaries, and structured inputs/outputs. `AgentContextBundle`,
+`AgentAttempt`, `AgentEvent`, `AgentVerificationReport`, `AgentApprovalGate`,
+`AgentPatchArtifact`, and `AgentHandoff` keep full execution history outside the
+task record. Shell execution can use only commands already present in
+`safe_commands`, as explicit argv, after approval.
 
 `PaperSection`, `DraftPatch`, `ClaimDraftLink`, `CitationRecord`,
 `VenueProfile`, `PaperCheckReport`, `PaperBuildRecord`, `SubmissionSnapshot`,

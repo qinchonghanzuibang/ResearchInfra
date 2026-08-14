@@ -428,12 +428,142 @@ class DraftUpdateRequest(BaseModel):
 
 
 class AgentTaskCreateRequest(BaseModel):
-    task_type: Literal["coding", "experiment", "writing", "review", "latex"]
+    task_type: Literal[
+        "coding",
+        "experiment",
+        "writing",
+        "review",
+        "latex",
+        "literature",
+        "analysis",
+        "claim",
+        "planning",
+    ]
     title: str = Field(min_length=1)
+    backend: str = Field(default="manual", min_length=1)
+    prompt: str | None = None
+    dependency_ids: list[str] = Field(default_factory=list)
+    parent_task_id: str | None = None
+    priority: int = Field(default=50, ge=0, le=100)
+    owner: str = Field(default="researcher", min_length=1)
+    model: str | None = None
+    workspace_scope: list[str] = Field(default_factory=list)
+    context_selection: dict[str, Any] = Field(default_factory=dict)
+    repository_scope: dict[str, Any] | None = None
+    remote_experiment_scope: dict[str, Any] | None = None
+    capability_requirements: list[str] = Field(default_factory=list)
+    expected_outputs: list[str] = Field(default_factory=list)
+    constraints: list[str] = Field(default_factory=list)
+    safe_commands: list[str] = Field(default_factory=list)
+    execution_policy: dict[str, Any] = Field(default_factory=dict)
+    verification_policy: dict[str, Any] = Field(default_factory=dict)
+    output_policy: dict[str, Any] = Field(default_factory=dict)
+    budget: dict[str, Any] = Field(default_factory=dict)
+    approval_policy: dict[str, Any] = Field(default_factory=dict)
+    retry_policy: dict[str, Any] = Field(default_factory=dict)
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentTaskUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1)
+    prompt: str | None = None
+    priority: int | None = Field(default=None, ge=0, le=100)
+    owner: str | None = Field(default=None, min_length=1)
+    backend: str | None = Field(default=None, min_length=1)
+    model: str | None = None
+    context_selection: dict[str, Any] | None = None
+    capability_requirements: list[str] | None = None
+    expected_outputs: list[str] | None = None
+    constraints: list[str] | None = None
+    safe_commands: list[str] | None = None
+    execution_policy: dict[str, Any] | None = None
+    verification_policy: dict[str, Any] | None = None
+    output_policy: dict[str, Any] | None = None
+    budget: dict[str, Any] | None = None
+    approval_policy: dict[str, Any] | None = None
+    retry_policy: dict[str, Any] | None = None
+    inputs: dict[str, Any] | None = None
+
+    def changes(self) -> dict[str, Any]:
+        return self.model_dump(exclude_unset=True)
+
+
+class AgentDependencyRequest(BaseModel):
+    dependency_id: str = Field(min_length=1)
+
+
+class AgentPlanRequest(BaseModel):
+    goal: str = Field(min_length=1)
+    tasks: list[dict[str, Any]] = Field(min_length=1)
+
+
+class AgentScheduleRequest(BaseModel):
+    execute_ready: bool = False
+
+
+class AgentStartRequest(BaseModel):
+    confirmed: bool = False
+    asynchronous: bool = True
+    refresh_context: bool = False
+    revised_instruction: str | None = None
+
+
+class AgentCancelRequest(BaseModel):
+    propagate: bool | None = None
+
+
+class AgentRetryRequest(BaseModel):
+    confirmed: bool = False
+    asynchronous: bool = True
+    refresh_context: bool = False
+    revised_instruction: str | None = None
+
+
+class AgentApprovalDecisionRequest(BaseModel):
+    expected_hash: str = Field(min_length=64, max_length=64)
+    decided_by: str = Field(default="researcher", min_length=1)
+    note: str | None = None
+
+
+class AgentPatchDecisionRequest(BaseModel):
+    decision: Literal["accept", "reject", "request_revision"]
+    expected_hash: str = Field(min_length=64, max_length=64)
+    confirmed: bool = False
+
+
+class AgentOutputAcceptRequest(BaseModel):
+    confirmed: bool = False
+
+
+class AgentWritingAcceptRequest(BaseModel):
+    patch_id: str = Field(min_length=1)
+    expected_hash: str = Field(min_length=64, max_length=64)
+    confirmed: bool = False
+
+
+class AgentExperimentLaunchRequest(BaseModel):
+    approval_id: str = Field(min_length=1)
+    expected_hash: str = Field(min_length=64, max_length=64)
+    confirmed: bool = False
+
+
+class AgentClaimAcceptRequest(AgentExperimentLaunchRequest):
+    pass
+
+
+class AgentHandoffRequest(BaseModel):
+    source_task_id: str = Field(min_length=1)
+    target_task_id: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+    artifact_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    unresolved_issues: list[str] = Field(default_factory=list)
+    verification_status: Literal["not_run", "passed", "failed", "unavailable"] = "not_run"
+    recommended_next_action: str = Field(min_length=1)
 
 
 class AgentRunRequest(BaseModel):
-    backend: Literal["manual", "shell", "codex", "claude-code", "openhands"]
+    backend: str = Field(min_length=1)
     dry_run: bool = True
     confirmed: bool = False
 

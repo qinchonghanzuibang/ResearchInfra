@@ -37,6 +37,7 @@ export default defineConfig({
       RESEARCHINFRA_WORKSPACE: "",
       RESEARCHINFRA_TEST_EMBEDDINGS: "deterministic",
       RESEARCHINFRA_TEST_CHAT: "deterministic",
+      RESEARCHINFRA_ENABLE_FAKE_AGENT: "1",
     },
   },
 })

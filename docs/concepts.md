@@ -86,8 +86,15 @@ preserve the chain from evidence to publication. Submission packages live under
 
 ## Agent Task
 
-An agent task is a human-approved work item for a manual or automated backend.
-Task specs include context files, expected outputs, constraints, verification
-commands, and a suggested backend. Creating a task does not execute the backend.
-Manual or shell-safe execution writes a task result record so humans and agents
-can audit what happened.
+An agent task is a durable, human-governed node in a dependency DAG. It records
+backend/model and capability requirements, explicit context selection,
+repository or remote-experiment scope, expected outputs, constraints, reviewed
+commands, verification/output/approval/retry policies, budgets, attempts, and
+status history. Creating a task does not execute it.
+
+Each run creates a separate attempt with a context and prompt fingerprint,
+bounded logs, durable events, backend provenance, proposed output, and a
+verification link. Agent-reported completion, passing verification, and human
+acceptance are distinct. Writing patches, experiment proposals, claim
+candidates, and coding diffs remain proposals until the existing canonical
+service and a hash-bound approval accept them.

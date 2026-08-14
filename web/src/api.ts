@@ -33,6 +33,15 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+export async function apiText(path: string, init?: RequestInit): Promise<string> {
+  const response = await fetch(`/api/v1${path}`, init)
+  const body = await response.text()
+  if (!response.ok) {
+    throw new ApiError(response.status, "request_failed", body || `Request failed (${response.status})`)
+  }
+  return body
+}
+
 export const jsonBody = (value: unknown): Pick<RequestInit, "body"> => ({
   body: JSON.stringify(value),
 })

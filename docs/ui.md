@@ -128,6 +128,32 @@ an evidence-cited comparison matrix and leaves unavailable cells as
 `Insufficient evidence`. Settings reports lexical/semantic readiness and offers
 separate rebuild actions without displaying credentials.
 
+## Agent Workspace
+
+Agents is a complete orchestration workbench rather than a chat surface. Queue
+shows dependency and readiness state; DAG visualizes task edges and offers a
+keyboard-accessible task selector; Approval Inbox collects hash-bound execution,
+patch, writing, experiment, and claim gates; History preserves every attempt.
+
+The task composer exposes project, task type, backend, dependencies, bounded
+context selection, repository or remote-experiment scope, verification command,
+attempt budget, expected output, visible approval defaults, and reusable coding
+or repository-analysis templates. Templates only prefill a reviewed task
+specification. The inspector
+shows the exact context fingerprint and provenance, backend readiness, current
+attempt, bounded redacted logs, durable events, verification results, patch
+summary/diff, and structured outputs. Live Execution listens to SSE and falls
+back to periodic refresh, so reloading the page does not lose the canonical
+attempt state.
+
+Start, cancel, retry, accept, reject, request revision, create a handoff, and
+specialized paper/experiment/claim actions all call the typed `/api/v1` runtime
+routes. No UI action promotes agent output directly: verified generic output
+still requires acceptance, coding diffs require a matching reviewed hash,
+writing uses the Paper Workspace patch service, experiments use the existing
+experiment tracker, and accepted claim candidates begin as hypotheses. Agent
+mutations and execution are disabled for non-loopback bindings.
+
 ## Experiment workbench
 
 Projects → Experiments is organized into overview, runs, launch, import,

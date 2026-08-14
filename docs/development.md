@@ -96,13 +96,32 @@ restart reconciliation, Git mismatch, remote Conda, logs, metric refresh,
 artifact references/fetch, unavailable hosts, stale jobs, and credential
 redaction; CI never needs an SSH server, GPU, or local Slurm installation.
 
+Agent runtime tests inject `DeterministicFakeAgentBackend` explicitly; the fake
+backend is never read from workspace configuration. They cover DAG and cycle
+handling, parallel attempts, retries, budgets, cancellation, restart
+reconciliation, context provenance/redaction, real adapter argv/API boundaries,
+worktree isolation, patch staleness, verification, approval races, writing and
+experiment proposals, claim acceptance, handoffs, graph provenance, typed API
+routes, and non-loopback execution denial. Focus them with:
+
+```bash
+python -m pytest tests/test_agent_runtime.py
+npm --prefix web run test -- --run src/test/AgentsPage.test.tsx
+```
+
+When Codex or another CLI backend is installed, an optional maintainer smoke
+must use a disposable initialized workspace and repository, a no-edit prompt,
+the backend's existing authentication, and a bounded timeout. Never run that
+smoke against the ResearchInfra checkout. CI and deterministic tests must not
+require external agent credentials or network access.
+
 Playwright starts the real packaged-style FastAPI/Vite build and runs Chromium
 against temporary workspaces. `test:e2e` covers launcher, PDF extraction,
 bibliography correction, hash duplicates, evidence saving, the Paper → Reviews
 → Submission lifecycle, and security/error cases. The visual project captures
 launcher, onboarding, Import, Library, claims, graph, Settings, Paper, citation
-and asset panels, checks, Reviews, and Submission at 1440×900, 1280×800, and
-1024×768 in both appearances and runs focused axe checks. Local reports and
+and asset panels, checks, Reviews, Submission, and Agents at 1440×900, 1280×800,
+and 1024×768 in both appearances and runs focused axe checks. Local reports and
 test results are ignored; CI uploads screenshots, traces, and videos when a run
 fails.
 
@@ -118,6 +137,8 @@ PYTHONPATH="$WHEEL_TARGET" python -c \
   "from pathlib import Path; import researchinfra.web; print(list((Path(researchinfra.web.__file__).parent / 'static').iterdir()))"
 PYTHONPATH="$WHEEL_TARGET" python -c \
   "from researchinfra.paper_workspace import PaperWorkspaceService; print(PaperWorkspaceService.__name__)"
+PYTHONPATH="$WHEEL_TARGET" python -c \
+  "from researchinfra.agent_runtime import AgentRuntimeService; print(AgentRuntimeService.__name__)"
 ```
 
 Launcher and direct-workspace package smoke tests should use separate temporary

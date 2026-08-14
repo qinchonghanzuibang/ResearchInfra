@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import yaml
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from researchinfra.agent_runtime import AgentRuntimeService
 from researchinfra.experiment_tracking import ExperimentTracker
 from researchinfra.paper_workspace import PaperWorkspaceService
 from researchinfra.remote_execution import RemoteProfileStore
@@ -34,9 +36,12 @@ def main() -> None:
         shutil.rmtree(ROOT)
     ROOT.mkdir(mode=0o700)
     shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "visual-workspace")
+    shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "agent-workspace")
+    add_agent_workflow_fixture(ROOT / "agent-workspace")
     add_visual_comparison_document(ROOT / "visual-workspace")
     add_visual_experiment(ROOT / "visual-workspace")
     add_visual_paper(ROOT / "visual-workspace")
+    add_visual_agents(ROOT / "visual-workspace")
     write_text_pdf(
         ROOT / "browser-paper.pdf",
         "ResearchInfra exact browser evidence text for grounded claims.",
@@ -249,6 +254,57 @@ def add_visual_paper(workspace: Path) -> None:
     service.initialize("project-evidence-loop", venue_profile_id="arxiv")
     service.create_citation_from_source(
         "project-evidence-loop", "src-demo-source", key="DemoSource2026"
+    )
+
+
+def add_visual_agents(workspace: Path) -> None:
+    """Create deterministic reviewed, blocked, and approval-gated agent states."""
+
+    runtime = AgentRuntimeService(workspace, enable_test_backend=True)
+    analysis = runtime.create_task(
+        project_id="project-evidence-loop",
+        title="Analyze verified visual runs",
+        task_type="analysis",
+        backend="fake",
+        expected_outputs=["A reviewable analysis proposal"],
+        approval_policy={"before_execution": False},
+        budget={"max_attempts": 2, "timeout_seconds": 30},
+    )
+    runtime.start("project-evidence-loop", analysis.id, asynchronous=False)
+    runtime.create_task(
+        project_id="project-evidence-loop",
+        title="Draft only after analysis acceptance",
+        task_type="writing",
+        backend="fake",
+        dependency_ids=[analysis.id],
+        expected_outputs=["An evidence-constrained writing patch"],
+    )
+    runtime.create_task(
+        project_id="project-evidence-loop",
+        title="Review claim provenance",
+        task_type="claim",
+        backend="fake",
+        expected_outputs=["A noncanonical claim candidate"],
+    )
+
+
+def add_agent_workflow_fixture(workspace: Path) -> None:
+    """Prepare a disposable Git repository and Paper Workspace for browser agent review."""
+
+    repository = workspace / "repositories" / "browser-code"
+    repository.mkdir(parents=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=repository, check=True)
+    subprocess.run(
+        ["git", "config", "user.name", "ResearchInfra Browser"], cwd=repository, check=True
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "browser@example.test"], cwd=repository, check=True
+    )
+    (repository / "README.md").write_text("# Browser fixture\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-m", "browser fixture"], cwd=repository, check=True)
+    PaperWorkspaceService(workspace, writing_provider=None).initialize(
+        "project-evidence-loop", venue_profile_id="arxiv"
     )
 
 

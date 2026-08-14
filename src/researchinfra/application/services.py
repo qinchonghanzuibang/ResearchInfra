@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from researchinfra import __version__
+from researchinfra.agent_runtime import AgentRuntimeService
 from researchinfra.application.evidence import ClaimStore, EvidenceStore, EvidenceStoreError
 from researchinfra.application.storage import AuditLog, EditableFileService, SafeWorkspacePaths
 from researchinfra.claims import ClaimService
@@ -34,7 +35,7 @@ from researchinfra.schemas import (
     TableRecord,
 )
 from researchinfra.sources import SourceRegistry
-from researchinfra.workflows import AgentTaskService, ExperimentService, ProjectService
+from researchinfra.workflows import ExperimentService, ProjectService
 from researchinfra.workspace import load_workspace_config, require_workspace
 from researchinfra.workspace_files import (
     content_hash,
@@ -68,6 +69,7 @@ class ResearchWorkbench:
         self.semantic = SemanticEvidenceEngine(self.workspace)
         self.imports = ImportService(self.workspace)
         self.paper = PaperWorkspaceService(self.workspace, audit=self.audit)
+        self.agents = AgentRuntimeService(self.workspace, audit=self.audit)
         self.watcher_running = False
 
     def workspace_metadata(self) -> dict[str, Any]:
@@ -96,8 +98,13 @@ class ResearchWorkbench:
             for claim in self.list_claims(project.id):
                 if claim["support_state"] in {"missing", "partial", "contradicted"}:
                     claim_attention.append({"project_id": project.id, **claim})
-            for task in AgentTaskService(self.workspace).list(project.id):
-                if task.status in {"queued", "needs_review"}:
+            for task in self.agents.list_tasks(project.id):
+                if task.status in {
+                    "blocked",
+                    "waiting_for_human",
+                    "needs_review",
+                    "failed",
+                }:
                     agent_review.append({"project_id": project.id, **task.model_dump(mode="json")})
             latest_paper_check = self.paper.latest_check(project.id)
             if latest_paper_check:
@@ -265,17 +272,14 @@ class ResearchWorkbench:
         }
 
     def settings(self) -> dict[str, Any]:
-        config = load_workspace_config(self.workspace)
         providers = ModelRegistry(self.workspace).list()
         backends = [
             {
-                "id": backend.id,
-                "backend": backend.backend,
-                "enabled": backend.enabled,
+                **backend.model_dump(mode="json"),
+                "id": backend.backend,
                 "human_approval_required": True,
-                "configured": bool(backend.command) if backend.backend == "shell" else False,
             }
-            for backend in config.agent_backends
+            for backend in self.agents.backend_readiness()
         ]
         return {
             **self.workspace_metadata(),
@@ -424,10 +428,7 @@ class ResearchWorkbench:
             "results": self.result_summary(project.id),
             "claims": self.list_claims(project.id),
             "drafts": self.list_drafts(project.id),
-            "agents": [
-                item.model_dump(mode="json")
-                for item in AgentTaskService(self.workspace).list(project.id)
-            ],
+            "agents": [item.model_dump(mode="json") for item in self.agents.list_tasks(project.id)],
             "run_groups": [
                 item.model_dump(mode="json")
                 for item in self.experiment_tracker.list_groups(project.id)
@@ -797,20 +798,53 @@ class ResearchWorkbench:
 
     def list_agent_tasks(self) -> list[dict[str, Any]]:
         tasks: list[dict[str, Any]] = []
-        service = AgentTaskService(self.workspace)
+        readiness = {item.backend: item for item in self.agents.backend_readiness()}
         for project in self.projects.list():
-            for task in service.list(project.id):
+            for task in self.agents.list_tasks(project.id):
                 result_paths = sorted(
                     (self.projects.path_for(project) / "agents" / "results").glob(
                         f"{task.id}-*.yaml"
                     )
                 )
                 results = [read_yaml_mapping(path) for path in result_paths]
+                attempts = self.agents.list_attempts(project.id, task.id)
+                attempt_payloads = []
+                for attempt in attempts:
+                    payload = attempt.model_dump(mode="json")
+                    if attempt.verification_report_id:
+                        payload["verification_report"] = self.agents.get_verification(
+                            project.id, attempt.verification_report_id
+                        ).model_dump(mode="json")
+                    attempt_payloads.append(payload)
+                patches = self.agents.list_patches(project.id, task.id)
+                approvals = [
+                    item
+                    for item in self.agents.list_approvals(project.id)
+                    if item.task_id == task.id
+                ]
+                events = self.agents.events(project.id, task.id)
+                context = None
+                if task.context_bundle_id:
+                    context = self.agents.get_context(
+                        project.id, task.context_bundle_id
+                    ).model_dump(mode="json")
                 tasks.append(
                     {
                         **task.model_dump(mode="json"),
                         "results": results,
-                        "backend_ready": task.backend == "manual",
+                        "attempts": attempt_payloads,
+                        "patches": [item.model_dump(mode="json") for item in patches],
+                        "approvals": [item.model_dump(mode="json") for item in approvals],
+                        "events": [item.model_dump(mode="json") for item in events[-100:]],
+                        "context_bundle": context,
+                        "backend_readiness": (
+                            readiness[task.backend].model_dump(mode="json")
+                            if task.backend in readiness
+                            else None
+                        ),
+                        "backend_ready": bool(
+                            readiness.get(task.backend) and readiness[task.backend].configured
+                        ),
                     }
                 )
         return tasks
@@ -1005,9 +1039,77 @@ class ResearchWorkbench:
                     edge(snapshot.id, paper.id, "captures")
             except PaperWorkspaceError:
                 pass
-            for task in AgentTaskService(self.workspace).list(project.id):
+            for task in self.agents.list_tasks(project.id):
                 node(task.id, "agent_task", task.title)
-                edge(task.id, project.id, "linked to")
+                edge(project.id, task.id, "has agent task")
+                for dependency_id in task.dependency_ids:
+                    edge(dependency_id, task.id, "unblocks")
+                if task.remote_experiment_scope and task.remote_experiment_scope.experiment_id:
+                    edge(
+                        task.id,
+                        task.remote_experiment_scope.experiment_id,
+                        "proposes or analyzes",
+                    )
+                for attempt in self.agents.list_attempts(project.id, task.id):
+                    node(attempt.id, "agent_attempt", f"Attempt {attempt.number}: {attempt.status}")
+                    edge(task.id, attempt.id, "has attempt")
+                    if attempt.verification_report_id:
+                        verification = self.agents.get_verification(
+                            project.id, attempt.verification_report_id
+                        )
+                        node(
+                            verification.id,
+                            "agent_verification",
+                            "Verification passed" if verification.passed else "Verification failed",
+                        )
+                        edge(attempt.id, verification.id, "verified by")
+                        edge(task.id, verification.id, "has verification")
+                for patch in self.agents.list_patches(project.id, task.id):
+                    node(patch.id, "agent_patch", f"{len(patch.files)} changed files")
+                    edge(task.id, patch.id, "proposes patch")
+                draft_patch_id = task.outputs.get("draft_patch_id")
+                if isinstance(draft_patch_id, str):
+                    try:
+                        draft_patch = self.paper.get_patch(project.id, draft_patch_id)
+                    except PaperWorkspaceError:
+                        edge(task.id, draft_patch_id, "proposes writing")
+                    else:
+                        node(
+                            draft_patch.id,
+                            "draft_patch",
+                            f"Writing patch: {draft_patch.status}",
+                            draft_patch.target_file,
+                        )
+                        edge(task.id, draft_patch.id, "proposes writing")
+                experiment_proposal = task.outputs.get("experiment_proposal")
+                if isinstance(experiment_proposal, dict) and isinstance(
+                    experiment_proposal.get("experiment_id"), str
+                ):
+                    edge(task.id, str(experiment_proposal["experiment_id"]), "proposes experiment")
+                run_id = task.outputs.get("run_id")
+                if isinstance(run_id, str):
+                    edge(task.id, run_id, "produced run")
+                claim_candidate = task.outputs.get("claim_candidate")
+                if isinstance(claim_candidate, dict):
+                    candidate_id = f"{task.id}:claim-candidate"
+                    node(
+                        candidate_id,
+                        "claim_candidate",
+                        str(claim_candidate.get("text") or "Claim candidate")[:90],
+                    )
+                    edge(task.id, candidate_id, "proposes claim")
+                for approval in self.agents.list_approvals(project.id):
+                    if approval.task_id == task.id:
+                        node(
+                            approval.id,
+                            "agent_approval",
+                            f"{approval.kind}: {approval.status}",
+                        )
+                        edge(task.id, approval.id, "gated by")
+                for handoff in self.agents.list_handoffs(project.id, task.id):
+                    node(handoff.id, "agent_handoff", handoff.summary[:90])
+                    edge(handoff.source_task_id, handoff.id, "hands off")
+                    edge(handoff.id, handoff.target_task_id, "to")
         if project_id:
             connected = {project_id}
             changed = True

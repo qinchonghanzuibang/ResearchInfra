@@ -13,11 +13,12 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from watchfiles import awatch
 
+from researchinfra.agent_runtime import AgentRuntimeError
 from researchinfra.application.evidence import EvidenceStoreError
 from researchinfra.application.preferences import ApplicationPreferences
 from researchinfra.application.services import ResearchWorkbench
@@ -47,8 +48,22 @@ from researchinfra.schemas import RemoteExecutionProfile
 from researchinfra.sources import SourceNotFoundError
 from researchinfra.submission import SubmissionService
 from researchinfra.web.api_models import (
+    AgentApprovalDecisionRequest,
+    AgentCancelRequest,
+    AgentClaimAcceptRequest,
+    AgentDependencyRequest,
+    AgentExperimentLaunchRequest,
+    AgentHandoffRequest,
+    AgentOutputAcceptRequest,
+    AgentPatchDecisionRequest,
+    AgentPlanRequest,
+    AgentRetryRequest,
     AgentRunRequest,
+    AgentScheduleRequest,
+    AgentStartRequest,
     AgentTaskCreateRequest,
+    AgentTaskUpdateRequest,
+    AgentWritingAcceptRequest,
     AggregateRequest,
     AnalysisCreateRequest,
     ApiErrorResponse,
@@ -123,7 +138,7 @@ from researchinfra.web.session import (
     NoWorkspaceSelectedError,
     WorkbenchSession,
 )
-from researchinfra.workflows import AgentTaskService, WorkflowError
+from researchinfra.workflows import WorkflowError
 from researchinfra.workspace import WorkspaceError
 from researchinfra.workspace_files import WorkspaceDataError
 
@@ -1525,26 +1540,417 @@ def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIR
         items = workbench.list_agent_tasks()
         return {"items": items, "total": len(items)}
 
+    @router.get("/agent-backends", response_model=CollectionResponse)
+    def agent_backends() -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.agents.backend_readiness()]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/agent-task-templates", response_model=CollectionResponse)
+    def agent_task_templates() -> dict[str, Any]:
+        items = workbench.agents.task_templates()
+        return {"items": items, "total": len(items)}
+
+    @router.get("/agent-approvals", response_model=CollectionResponse)
+    def agent_approvals(
+        project_id: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.agents.list_approvals(project_id, status=status)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post("/projects/{project_id}/agents/plan", response_model=ObjectResponse)
+    def propose_agent_plan(project_id: str, payload: AgentPlanRequest) -> dict[str, Any]:
+        return {
+            "item": workbench.agents.propose_plan(
+                project_id,
+                payload.goal,
+                payload.tasks,
+            )
+        }
+
+    @router.get("/projects/{project_id}/agents/dag", response_model=ObjectResponse)
+    def agent_dag(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.agents.dag(project_id)}
+
+    @router.post("/projects/{project_id}/agents/schedule", response_model=ObjectResponse)
+    def schedule_agents(project_id: str, payload: AgentScheduleRequest) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        return {
+            "item": workbench.agents.schedule(
+                project_id,
+                execute_ready=payload.execute_ready,
+            )
+        }
+
+    @router.get("/projects/{project_id}/agents/handoffs", response_model=CollectionResponse)
+    def agent_handoffs(project_id: str, task_id: str | None = None) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.agents.list_handoffs(project_id, task_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/agents/handoffs",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def create_agent_handoff(
+        project_id: str,
+        payload: AgentHandoffRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.create_handoff(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
     @router.post("/projects/{project_id}/agents", response_model=ObjectResponse, status_code=201)
     def create_agent_task(project_id: str, payload: AgentTaskCreateRequest) -> dict[str, Any]:
-        task, path = AgentTaskService(workbench.workspace).create(
-            project_id=project_id,
-            task_type=payload.task_type,
-            title=payload.title,
+        _require_local_execution(execution_enabled)
+        task = workbench.agents.create_task(project_id=project_id, **payload.model_dump())
+        return {"item": task.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/agents/{task_id}", response_model=ObjectResponse)
+    def get_agent_task(project_id: str, task_id: str) -> dict[str, Any]:
+        return {"item": workbench.agents.get_task(project_id, task_id).model_dump(mode="json")}
+
+    @router.patch("/projects/{project_id}/agents/{task_id}", response_model=ObjectResponse)
+    def update_agent_task(
+        project_id: str,
+        task_id: str,
+        payload: AgentTaskUpdateRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.update_task(project_id, task_id, payload.changes())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.delete("/projects/{project_id}/agents/{task_id}", status_code=204)
+    def delete_agent_task(project_id: str, task_id: str) -> Response:
+        _require_local_execution(execution_enabled)
+        workbench.agents.delete_task(project_id, task_id)
+        return Response(status_code=204)
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/dependencies",
+        response_model=ObjectResponse,
+    )
+    def add_agent_dependency(
+        project_id: str,
+        task_id: str,
+        payload: AgentDependencyRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.add_dependency(project_id, task_id, payload.dependency_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.delete(
+        "/projects/{project_id}/agents/{task_id}/dependencies/{dependency_id}",
+        response_model=ObjectResponse,
+    )
+    def remove_agent_dependency(
+        project_id: str,
+        task_id: str,
+        dependency_id: str,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.remove_dependency(project_id, task_id, dependency_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/agents/{task_id}/unblock", response_model=ObjectResponse)
+    def unblock_agent_task(
+        project_id: str,
+        task_id: str,
+        payload: ConfirmedRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.unblock(project_id, task_id, confirmed=payload.confirmed)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/agents/{task_id}/context", response_model=ObjectResponse)
+    def build_agent_context(
+        project_id: str,
+        task_id: str,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.build_context(project_id, task_id, refresh=refresh)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get(
+        "/projects/{project_id}/agents/{task_id}/context/{context_id}",
+        response_model=ObjectResponse,
+    )
+    def get_agent_context(
+        project_id: str,
+        task_id: str,
+        context_id: str,
+    ) -> dict[str, Any]:
+        task = workbench.agents.get_task(project_id, task_id)
+        item = workbench.agents.get_context(project_id, context_id)
+        if item.task_id != task.id:
+            raise AgentRuntimeError("Context bundle does not belong to this task.")
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get(
+        "/projects/{project_id}/agents/{task_id}/attempts",
+        response_model=CollectionResponse,
+    )
+    def agent_attempts(project_id: str, task_id: str) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.agents.list_attempts(project_id, task_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.get(
+        "/projects/{project_id}/agents/{task_id}/attempts/{attempt_id}",
+        response_model=ObjectResponse,
+    )
+    def agent_attempt(project_id: str, task_id: str, attempt_id: str) -> dict[str, Any]:
+        item = workbench.agents.get_attempt(project_id, attempt_id)
+        if item.task_id != task_id:
+            raise AgentRuntimeError("Attempt does not belong to this task.")
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/agents/{task_id}/attempts/{attempt_id}/log")
+    def agent_attempt_log(
+        project_id: str,
+        task_id: str,
+        attempt_id: str,
+        tail_bytes: int = Query(default=100_000, ge=1, le=2_000_000),
+    ) -> dict[str, str]:
+        item = workbench.agents.get_attempt(project_id, attempt_id)
+        if item.task_id != task_id:
+            raise AgentRuntimeError("Attempt does not belong to this task.")
+        return {"content": workbench.agents.read_log(project_id, attempt_id, tail_bytes=tail_bytes)}
+
+    @router.get(
+        "/projects/{project_id}/agents/{task_id}/events",
+        response_model=CollectionResponse,
+    )
+    def agent_events(
+        project_id: str,
+        task_id: str,
+        after: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.agents.events(project_id, task_id, after=after)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects/{project_id}/agents/{task_id}/events/stream")
+    def agent_event_stream(
+        project_id: str,
+        task_id: str,
+        after: int = Query(default=0, ge=0),
+    ) -> StreamingResponse:
+        return StreamingResponse(
+            workbench.agents.event_stream(project_id, task_id, after=after),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-        workbench.audit_path_mutation(
-            path=path,
-            object_type="agent_task",
-            object_id=task.id,
-            operation="create",
-            old_hash=None,
+
+    @router.post("/projects/{project_id}/agents/{task_id}/start", response_model=ObjectResponse)
+    def start_agent_task(
+        project_id: str,
+        task_id: str,
+        payload: AgentStartRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.start(project_id, task_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/agents/{task_id}/cancel", response_model=ObjectResponse)
+    def cancel_agent_task(
+        project_id: str,
+        task_id: str,
+        payload: AgentCancelRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.cancel(project_id, task_id, propagate=payload.propagate)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/agents/{task_id}/retry", response_model=ObjectResponse)
+    def retry_agent_task(
+        project_id: str,
+        task_id: str,
+        payload: AgentRetryRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.retry(project_id, task_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/agents/{task_id}/verify", response_model=ObjectResponse)
+    def verify_agent_task(
+        project_id: str,
+        task_id: str,
+        attempt_id: str | None = None,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.verify(project_id, task_id, attempt_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/approvals/{approval_id}/approve",
+        response_model=ObjectResponse,
+    )
+    def approve_agent_gate(
+        project_id: str,
+        task_id: str,
+        approval_id: str,
+        payload: AgentApprovalDecisionRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        gate = next(
+            (
+                item
+                for item in workbench.agents.list_approvals(project_id)
+                if item.id == approval_id
+            ),
+            None,
         )
+        if gate is None or gate.task_id != task_id:
+            raise AgentRuntimeError("Approval does not belong to this task.")
+        item = workbench.agents.decide_approval(
+            project_id,
+            approval_id,
+            approve=True,
+            **payload.model_dump(),
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/approvals/{approval_id}/reject",
+        response_model=ObjectResponse,
+    )
+    def reject_agent_gate(
+        project_id: str,
+        task_id: str,
+        approval_id: str,
+        payload: AgentApprovalDecisionRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        gate = next(
+            (
+                item
+                for item in workbench.agents.list_approvals(project_id)
+                if item.id == approval_id
+            ),
+            None,
+        )
+        if gate is None or gate.task_id != task_id:
+            raise AgentRuntimeError("Approval does not belong to this task.")
+        item = workbench.agents.decide_approval(
+            project_id,
+            approval_id,
+            approve=False,
+            **payload.model_dump(),
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get(
+        "/projects/{project_id}/agents/{task_id}/patches",
+        response_model=CollectionResponse,
+    )
+    def agent_patches(project_id: str, task_id: str) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json")
+            for item in workbench.agents.list_patches(project_id, task_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects/{project_id}/agents/{task_id}/patches/{patch_id}/diff")
+    def agent_patch_diff(project_id: str, task_id: str, patch_id: str) -> Response:
+        patch = workbench.agents.get_patch(project_id, patch_id)
+        if patch.task_id != task_id:
+            raise AgentRuntimeError("Patch does not belong to this task.")
+        return Response(
+            workbench.agents.patch_diff(project_id, patch_id),
+            media_type="text/x-diff",
+        )
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/patches/{patch_id}/decision",
+        response_model=ObjectResponse,
+    )
+    def decide_agent_patch(
+        project_id: str,
+        task_id: str,
+        patch_id: str,
+        payload: AgentPatchDecisionRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        patch = workbench.agents.get_patch(project_id, patch_id)
+        if patch.task_id != task_id:
+            raise AgentRuntimeError("Patch does not belong to this task.")
+        item = workbench.agents.decide_patch(project_id, patch_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/agents/{task_id}/accept", response_model=ObjectResponse)
+    def accept_agent_output(
+        project_id: str,
+        task_id: str,
+        payload: AgentOutputAcceptRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.accept_output(project_id, task_id, confirmed=payload.confirmed)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/writing/accept",
+        response_model=ObjectResponse,
+    )
+    def accept_agent_writing(
+        project_id: str,
+        task_id: str,
+        payload: AgentWritingAcceptRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
         return {
-            "item": {
-                **task.model_dump(mode="json"),
-                "relative_path": workbench.paths.relative(path),
-            }
+            "item": workbench.agents.accept_writing_patch(
+                project_id,
+                task_id,
+                **payload.model_dump(),
+            )
         }
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/experiment/launch",
+        response_model=ObjectResponse,
+    )
+    def launch_agent_experiment(
+        project_id: str,
+        task_id: str,
+        payload: AgentExperimentLaunchRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        return {
+            "item": workbench.agents.launch_experiment(
+                project_id,
+                task_id,
+                **payload.model_dump(),
+            )
+        }
+
+    @router.post(
+        "/projects/{project_id}/agents/{task_id}/claim/accept",
+        response_model=ObjectResponse,
+    )
+    def accept_agent_claim(
+        project_id: str,
+        task_id: str,
+        payload: AgentClaimAcceptRequest,
+    ) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.accept_claim_candidate(
+            project_id,
+            task_id,
+            **payload.model_dump(),
+        )
+        return {"item": item.model_dump(mode="json")}
 
     @router.post("/projects/{project_id}/agents/{task_id}/run", response_model=ObjectResponse)
     def run_agent_task(
@@ -1552,29 +1958,34 @@ def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIR
         task_id: str,
         payload: AgentRunRequest,
     ) -> dict[str, Any]:
-        if payload.backend == "shell" and not payload.dry_run and not payload.confirmed:
-            raise WorkflowError("Shell execution requires explicit confirmation.")
-        result, path = AgentTaskService(workbench.workspace).run(
-            project_id=project_id,
-            task_id=task_id,
-            backend=payload.backend,
-            dry_run=payload.dry_run,
-            yes=payload.confirmed,
-        )
-        if path is not None:
-            workbench.audit_path_mutation(
-                path=path,
-                object_type="agent_result",
-                object_id=task_id,
-                operation="run" if not payload.dry_run else "render",
-                old_hash=None,
+        _require_local_execution(execution_enabled)
+        if not payload.dry_run and not payload.confirmed:
+            raise WorkflowError("Agent execution requires explicit confirmation.")
+        task = workbench.agents.get_task(project_id, task_id)
+        if task.backend != payload.backend:
+            task = workbench.agents.update_task(
+                project_id,
+                task_id,
+                {"backend": payload.backend},
             )
-        return {
-            "item": {
-                **result,
-                "result_path": workbench.paths.relative(path) if path else None,
+        if payload.dry_run:
+            bundle = workbench.agents.build_context(project_id, task_id)
+            return {
+                "item": {
+                    "status": "dry_run",
+                    "task": task.model_dump(mode="json"),
+                    "context": bundle.model_dump(mode="json"),
+                    "notice": "No backend was invoked and no repository command was run.",
+                }
             }
-        }
+        _require_local_execution(execution_enabled)
+        item = workbench.agents.start(
+            project_id,
+            task_id,
+            confirmed=payload.confirmed,
+            asynchronous=False,
+        )
+        return {"item": item.model_dump(mode="json")}
 
     @router.get("/evidence-graph", response_model=EvidenceGraphResponse)
     def evidence_graph(project_id: str | None = None) -> dict[str, Any]:
