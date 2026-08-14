@@ -35,6 +35,8 @@ export default defineConfig({
       RESEARCHINFRA_PREFERENCES_DIR: `${qaRoot}/preferences`,
       RESEARCHINFRA_LAUNCHER_ENABLED: "1",
       RESEARCHINFRA_WORKSPACE: "",
+      RESEARCHINFRA_TEST_EMBEDDINGS: "deterministic",
+      RESEARCHINFRA_TEST_CHAT: "deterministic",
     },
   },
 })

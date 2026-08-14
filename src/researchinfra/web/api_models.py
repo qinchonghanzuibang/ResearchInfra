@@ -6,7 +6,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from researchinfra.schemas import EvidenceKind, Project
+from researchinfra.schemas import (
+    CandidateClaim,
+    EvidenceKind,
+    LiteratureComparison,
+    Project,
+    RetrievalMode,
+)
 
 
 class ApiErrorDetail(BaseModel):
@@ -108,6 +114,45 @@ class SearchResponse(BaseModel):
     query: str
     items: list[dict[str, Any]]
     total: int
+    requested_mode: RetrievalMode = "keyword"
+    effective_mode: RetrievalMode = "keyword"
+    warnings: list[str] = Field(default_factory=list)
+    semantic_available: bool = False
+
+
+class AssistantAskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=10_000)
+    project_id: str | None = None
+    mode: RetrievalMode = "hybrid"
+    limit: int = Field(default=8, ge=1, le=30)
+    context_questions: list[str] = Field(default_factory=list, max_length=3)
+
+
+class EvidenceSuggestionRequest(BaseModel):
+    claim_text: str = Field(min_length=1)
+    limit: int = Field(default=12, ge=1, le=50)
+
+
+class CandidateClaimExtractionRequest(BaseModel):
+    relative_path: str = Field(min_length=1)
+
+
+class CandidateClaimAcceptanceRequest(BaseModel):
+    candidate: CandidateClaim
+
+
+class NumericClaimCheckRequest(BaseModel):
+    claim_text: str = Field(min_length=1)
+    structured_evidence: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class LiteratureComparisonRequest(BaseModel):
+    document_ids: list[str] = Field(min_length=2, max_length=20)
+    project_id: str | None = None
+
+
+class LiteratureComparisonSaveRequest(BaseModel):
+    comparison: LiteratureComparison
 
 
 class SourceCreateRequest(BaseModel):

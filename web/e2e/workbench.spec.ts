@@ -31,6 +31,8 @@ function markBatchInterrupted(batchId: string) {
 
 test.describe.serial("first-run research workflow", () => {
   test("launcher creates, switches, and reopens a workspace", async ({ page }) => {
+    const switched = await page.request.post("/api/v1/launcher/switch")
+    expect(switched.ok()).toBeTruthy()
     await page.goto("/")
     await expect(page.getByRole("heading", { name: "Open your research workspace" })).toBeVisible()
     await expectAccessible(page)

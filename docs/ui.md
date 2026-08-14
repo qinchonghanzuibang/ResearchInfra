@@ -103,3 +103,27 @@ save returns a conflict instead of overwriting the edit. The normal workspace
 API accepts only contained workspace-relative references, resolves symlinks,
 and never serves arbitrary local files. Global search uses the disposable
 `.researchinfra/cache/index.sqlite3`; deleting it loses no canonical state.
+
+## Semantic evidence and grounded assistance
+
+Search offers Keyword, Semantic, and Hybrid modes with project, source, object,
+author, year, and tag filters. When no embedding provider is configured, Hybrid
+falls back visibly to Keyword; it never labels lexical results as semantic.
+Result cards show exact excerpts, canonical paths, source/document context, and
+debuggable ranks.
+
+The Research Assistant retrieves workspace evidence before composing an answer.
+Every rendered citation resolves to a retrieved unit, and insufficient evidence
+is an explicit answer state. Follow-up questions can reuse prior questions for
+retrieval, but chat text is not scientific evidence. A cited source, document,
+or saved span can be attached to a selected managed claim as a human-reviewed
+relationship.
+
+Projects → Claims provides **Find evidence** suggestions. Supporting,
+contradictory, and unclear labels are triage hints only: attachment does not
+change the conservative support state. Projects → Draft can extract candidate
+claims with exact source spans; the user may edit, reject, or accept each one.
+Only acceptance writes a canonical Claim. Library document multi-select builds
+an evidence-cited comparison matrix and leaves unavailable cells as
+`Insufficient evidence`. Settings reports lexical/semantic readiness and offers
+separate rebuild actions without displaying credentials.

@@ -6,9 +6,11 @@ import {
   ChevronRight,
   FileText,
   Filter,
+  GitCompareArrows,
   Highlighter,
   Link2,
   RefreshCw,
+  Save,
   Search,
   UploadCloud,
 } from "lucide-react"
@@ -17,7 +19,7 @@ import { Link, useSearchParams } from "react-router-dom"
 
 import { api } from "../api"
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, WarningList } from "../components"
-import type { Collection, DocumentRecord, Evidence, ObjectResponse, Project, Source } from "../types"
+import type { Collection, DocumentRecord, Evidence, LiteratureComparison, ObjectResponse, Project, Source } from "../types"
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString()
 
@@ -36,21 +38,28 @@ export function LibraryPage() {
   const initialType = objectTypes.some(([value]) => value === requestedType) ? requestedType as (typeof objectTypes)[number][0] : "documents"
   const [type, setType] = useState<(typeof objectTypes)[number][0]>(initialType)
   const [selectedId, setSelectedId] = useState<string | null>(params.get("id"))
+  const [selectedDocuments, setSelectedDocuments] = useState<string[]>([])
+  const [comparisonProject, setComparisonProject] = useState("")
   const [search, setSearch] = useState("")
   const [recentOnly, setRecentOnly] = useState(false)
+  const queryClient = useQueryClient()
   const data = useQuery({
     queryKey: ["library", type],
     queryFn: () => api<Collection<any>>(endpointFor(type)),
   })
+  const projects = useQuery({ queryKey: ["projects"], queryFn: () => api<Collection<Project>>("/projects") })
+  const compare = useMutation({ mutationFn: () => api<ObjectResponse<LiteratureComparison>>("/literature/compare", { method: "POST", body: JSON.stringify({ document_ids: selectedDocuments, project_id: comparisonProject || null }) }) })
+  const saveComparison = useMutation({ mutationFn: () => api<ObjectResponse<LiteratureComparison>>("/literature/comparisons", { method: "POST", body: JSON.stringify({ comparison: compare.data?.item }) }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project"] }) })
   const items = useMemo(() => (data.data?.items ?? []).filter((item) => JSON.stringify(item).toLowerCase().includes(search.toLowerCase()) && (!recentOnly || Boolean(item.import_batch_id))), [data.data, search, recentOnly])
   const selected = items.find((item) => identifier(item) === selectedId) ?? items[0]
 
   return <div className="page library-page">
-    <PageHeader eyebrow="Durable evidence" title="Library" description="Inspect sources, extracted text, research memory, and saved spans." actions={<Link className="button" to="/import"><UploadCloud />Import</Link>} />
+    <PageHeader eyebrow="Durable evidence" title="Library" description="Inspect sources, extracted text, research memory, and saved spans." actions={<><button className="button secondary" disabled={selectedDocuments.length < 2 || compare.isPending} onClick={() => compare.mutate()}><GitCompareArrows />Compare {selectedDocuments.length || "documents"}</button><Link className="button" to="/import"><UploadCloud />Import</Link></>} />
+    {type === "documents" && selectedDocuments.length > 0 && <div className="comparison-toolbar"><span>{selectedDocuments.length} documents selected for evidence-cited comparison</span><label>Save to project<select value={comparisonProject} onChange={(event) => setComparisonProject(event.target.value)}><option value="">No project</option>{projects.data?.items.map((project) => <option value={project.id} key={project.id}>{project.title}</option>)}</select></label><button className="text-button" onClick={() => setSelectedDocuments([])}>Clear selection</button></div>}
     <div className="library-layout">
       <aside className="library-filters">
         <div className="pane-label"><Filter size={14} />Object types</div>
-        {objectTypes.map(([value, label]) => <button className={`filter-button ${type === value ? "active" : ""}`} key={value} onClick={() => { setType(value); setSelectedId(null) }}><span>{label}</span><span>{type === value ? data.data?.total ?? "–" : ""}</span></button>)}
+        {objectTypes.map(([value, label]) => <button className={`filter-button ${type === value ? "active" : ""}`} key={value} onClick={() => { setType(value); setSelectedId(null); compare.reset() }}><span>{label}</span><span>{type === value ? data.data?.total ?? "–" : ""}</span></button>)}
         <div className="filter-rule" />
         <div className="pane-label">Research filters</div>
         <label className="check-filter"><input type="checkbox" disabled />Linked to project</label>
@@ -61,14 +70,18 @@ export function LibraryPage() {
 
       <section className="library-center">
         <label className="pane-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${type.replaceAll("_", " ")}`} /></label>
-        {data.isLoading ? <LoadingState /> : data.error ? <ErrorState error={data.error} retry={() => data.refetch()} /> : items.length ? <div className="object-list">{items.map((item) => <button key={identifier(item)} className={`object-row ${identifier(selected) === identifier(item) ? "selected" : ""}`} onClick={() => setSelectedId(identifier(item))}><div className="object-icon"><FileText size={16} /></div><div><strong>{labelFor(item)}</strong><span>{subtitleFor(item)}</span></div>{item.status && <StatusBadge value={item.status} />}{item.extraction_status && <StatusBadge value={item.extraction_status} />}</button>)}</div> : <EmptyState title={`No ${type}`} detail={type === "documents" ? "Imported metadata-only papers have no extracted document. Import a PDF or text attachment to inspect content." : "Canonical workspace records will appear here as they are created."} action={type === "sources" || type === "documents" ? <Link className="button" to="/import">Import research</Link> : undefined} />}
+        {data.isLoading ? <LoadingState /> : data.error ? <ErrorState error={data.error} retry={() => data.refetch()} /> : items.length ? <div className="object-list">{items.map((item) => <div className="object-row-wrap" key={identifier(item)}>{type === "documents" && <label className="comparison-check" title="Select for comparison"><input type="checkbox" aria-label={`Select ${labelFor(item)} for comparison`} checked={selectedDocuments.includes(identifier(item))} onChange={(event) => setSelectedDocuments((current) => event.target.checked ? [...current, identifier(item)] : current.filter((id) => id !== identifier(item)))} /></label>}<button className={`object-row ${identifier(selected) === identifier(item) ? "selected" : ""}`} onClick={() => setSelectedId(identifier(item))}><div className="object-icon"><FileText size={16} /></div><div><strong>{labelFor(item)}</strong><span>{subtitleFor(item)}</span></div>{item.status && <StatusBadge value={item.status} />}{item.extraction_status && <StatusBadge value={item.extraction_status} />}</button></div>)}</div> : <EmptyState title={`No ${type}`} detail={type === "documents" ? "Imported metadata-only papers have no extracted document. Import a PDF or text attachment to inspect content." : "Canonical workspace records will appear here as they are created."} action={type === "sources" || type === "documents" ? <Link className="button" to="/import">Import research</Link> : undefined} />}
       </section>
 
       <section className="library-inspector">
-        {selected ? <LibraryInspector type={type} item={selected} /> : <EmptyState title="Select an object" detail="Metadata, evidence links, and safe actions appear in this inspector." />}
+        {compare.isPending ? <LoadingState label="Building evidence-cited comparison" /> : compare.error ? <ErrorState error={compare.error} retry={() => compare.mutate()} /> : compare.data ? <ComparisonInspector comparison={compare.data.item} save={() => saveComparison.mutate()} saving={saveComparison.isPending} saved={Boolean(saveComparison.data)} /> : selected ? <LibraryInspector type={type} item={selected} /> : <EmptyState title="Select an object" detail="Metadata, evidence links, and safe actions appear in this inspector." />}
       </section>
     </div>
   </div>
+}
+
+function ComparisonInspector({ comparison, save, saving, saved }: { comparison: LiteratureComparison; save: () => void; saving: boolean; saved: boolean }) {
+  return <div className="comparison-inspector"><div className="inspector-sticky"><div><div className="eyebrow">Evidence-cited matrix</div><h2>Literature comparison</h2></div><button className="button" onClick={save} disabled={saving || saved}><Save size={15} />{saved ? "Saved" : "Save comparison"}</button></div><div className="comparison-table-wrap"><table className="comparison-table"><thead><tr><th>Field</th>{comparison.document_ids.map((id) => <th key={id}>{id}</th>)}</tr></thead><tbody>{comparison.fields.map((field) => <tr key={field}><th>{field.replaceAll("_", " ")}</th>{comparison.document_ids.map((documentId) => { const cell = comparison.matrix[documentId][field]; return <td key={documentId}><p>{cell.value}</p>{cell.citations.map((citation) => <Link className="text-button" to={citation.navigation_target} key={citation.unit_id}>View source · {citation.unit_id}</Link>)}</td> })}</tr>)}</tbody></table></div><p className="filter-note">Empty cells remain “Insufficient evidence”; this matrix does not infer missing paper details.</p></div>
 }
 
 function LibraryInspector({ type, item }: { type: string; item: any }) {

@@ -33,8 +33,13 @@ chatbot dashboard, or a second source of truth.
   Zotero JSON, arXiv, DOI, and safe HTTP(S) URLs, backed by durable import
   batches and workspace-managed source files.
 - Durable exact-quote evidence spans under `memory/evidence/`, conservative
-  claim relationships, and a rebuildable SQLite/FTS search index under the
-  ignored `.researchinfra/cache/` directory.
+  claim relationships, and rebuildable lexical/semantic indexes under the
+  ignored `.researchinfra/cache/` directory. Search supports keyword, semantic,
+  and Reciprocal Rank Fusion hybrid retrieval with provenance-preserving filters.
+- A grounded Research Assistant, human-reviewed claim evidence suggestions,
+  draft candidate-claim extraction, conservative numeric checks, and
+  evidence-cited literature comparisons. Model output never becomes canonical
+  evidence or a claim without an explicit user action.
 - `researchinfra init <workspace>` to create a local workspace.
 - Source registry commands for adding, listing, and inspecting local files and URLs.
 - Feed and inbox commands for discovering sources before promotion.
@@ -303,11 +308,10 @@ local server and watcher:
 
 ## Roadmap
 
-- Import pipelines for BibTeX, PDFs, arXiv metadata, and paper notes.
 - Richer experiment and run record helpers with immutable audit trails.
-- Stronger claim extraction and evidence classification for real drafts.
+- Stronger domain-tuned evidence classification and numeric-unit parsing.
 - Agent task queues and configured external backend command runners.
-- Real provider adapters and local command backends.
+- Additional provider adapters and local command backends where they add real capability.
 - Official venue template importers and stricter submission packaging.
 - Reproducibility checks across papers, claims, experiments, and drafts.
 
