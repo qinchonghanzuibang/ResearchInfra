@@ -232,3 +232,49 @@ def test_module_entry_point_works() -> None:
     assert result.returncode == 0
     assert "File-first research workspace tooling" in result.stdout
     assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "feat: add capability",
+        "fix(release): finalize v0.2.0 validation",
+        "perf(index)!: change fingerprint contract",
+        "revert: restore stable release behavior",
+    ],
+)
+def test_conventional_pr_title_validator_accepts_release_safe_titles(title: str) -> None:
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "scripts/check_pr_title.py", title],
+        cwd=repository,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert "accepted" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Extension platform and release hardening",
+        "Fix release validation",
+        "fix(release) missing colon",
+        "feature: unsupported type",
+    ],
+)
+def test_conventional_pr_title_validator_rejects_nonconventional_titles(title: str) -> None:
+    repository = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "scripts/check_pr_title.py", title],
+        cwd=repository,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "fix(release): finalize v0.2.0 validation" in result.stderr

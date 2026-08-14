@@ -61,9 +61,12 @@ does not generate fake results.
 ## Metric, Table, Figure, And Result Bundle
 
 A metric record is a single value copied from a run record. A table record
-stores rows and cell evidence linked to run IDs. A figure record stores inputs
-and warnings for a visual artifact, but does not generate a plot. A result
-bundle summarizes the project-local metrics, tables, figures, and warnings.
+stores rows and cell evidence linked to run IDs. A figure record stores inputs,
+provenance, and warnings for a visual artifact. `researchinfra result figure`
+generates a Matplotlib plot from a durable analysis; the legacy
+`researchinfra figure create` command creates a registry placeholder for a
+researcher-supplied visual. A result bundle summarizes the project-local
+metrics, tables, figures, and warnings.
 
 ## Run
 

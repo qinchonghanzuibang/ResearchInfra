@@ -276,3 +276,20 @@ def test_interrupted_index_rebuild_preserves_previous_cache(tmp_path: Path, monk
 
     assert index.path.read_bytes() == before
     assert not list(index.cache_dir.glob(".index.*.sqlite3"))
+
+
+def test_workspace_fingerprint_tolerates_file_removed_after_enumeration(
+    tmp_path: Path, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    workspace = init_workspace(tmp_path / "workspace").path
+    transient = workspace / ".researchinfra" / "migration-state.json"
+    transient.write_text("{}\n", encoding="utf-8")
+    index = WorkspaceIndex(workspace)
+    monkeypatch.setattr(index, "_canonical_files", lambda: [transient])
+
+    transient.unlink()
+
+    expected = hashlib.sha256()
+    expected.update(b".researchinfra/migration-state.json")
+    expected.update(b"<missing>")
+    assert index.workspace_fingerprint() == expected.hexdigest()

@@ -24,3 +24,15 @@ pytest
 Pull requests should explain the research workflow being improved, list tests
 run, and call out schema or workspace-layout compatibility changes.
 
+PR titles must use Conventional Commit syntax because the title becomes the
+squash-merge subject. Supported types are `feat`, `fix`, `perf`, `refactor`,
+`docs`, `test`, `build`, `ci`, `chore`, and `revert`; optional scopes and a
+breaking-change `!` are supported. For example:
+
+```text
+fix(release): finalize v0.2.0 validation
+```
+
+Codex and other automation must pass an explicit conventional title when creating
+a PR. Maintainers should also pass an explicit conventional `--subject` to
+`gh pr merge --squash` so GitHub cannot substitute a prose-only commit subject.

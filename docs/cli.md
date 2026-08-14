@@ -455,8 +455,32 @@ researchinfra figure create \
 ```
 
 These commands write under `projects/<project-slug>/results/`, `tables/`, and
-`figures/`. Tables only use values already present in run records; figure
-records do not generate plots or visual claims.
+`figures/`. Tables only use values already present in run records; the legacy
+figure record created by this command does not generate a plot or visual claim.
+
+For a generated figure, first create a durable analysis and then render a
+provenance-bearing Matplotlib artifact:
+
+```bash
+researchinfra result analyze \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo \
+  --id analysis-accuracy \
+  --title "Accuracy analysis" \
+  --metric accuracy \
+  --run run-0001
+researchinfra result figure \
+  --project project-grounded-evaluation-study \
+  --workspace /tmp/ri-demo \
+  --analysis analysis-accuracy \
+  --id figure-accuracy \
+  --title "Accuracy" \
+  --type errorbar
+```
+
+The legacy `researchinfra figure create` path remains a placeholder for a
+researcher-supplied visual; `researchinfra result figure` generates the plot
+from canonical run-backed analysis data.
 
 ## Claims
 
