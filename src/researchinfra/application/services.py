@@ -20,6 +20,7 @@ from researchinfra.experiment_tracking import ExperimentTracker
 from researchinfra.imports import ImportService
 from researchinfra.indexing import WorkspaceIndex
 from researchinfra.model_registry import ModelRegistry
+from researchinfra.paper_workspace import PaperWorkspaceError, PaperWorkspaceService
 from researchinfra.remote_execution import RemoteExecutionService, RemoteProfileStore
 from researchinfra.results import ResultRegistry
 from researchinfra.retrieval import SemanticEvidenceEngine, check_numeric_consistency
@@ -66,6 +67,7 @@ class ResearchWorkbench:
         self.index = WorkspaceIndex(self.workspace)
         self.semantic = SemanticEvidenceEngine(self.workspace)
         self.imports = ImportService(self.workspace)
+        self.paper = PaperWorkspaceService(self.workspace, audit=self.audit)
         self.watcher_running = False
 
     def workspace_metadata(self) -> dict[str, Any]:
@@ -97,6 +99,23 @@ class ResearchWorkbench:
             for task in AgentTaskService(self.workspace).list(project.id):
                 if task.status in {"queued", "needs_review"}:
                     agent_review.append({"project_id": project.id, **task.model_dump(mode="json")})
+            latest_paper_check = self.paper.latest_check(project.id)
+            if latest_paper_check:
+                warnings = [
+                    f"{item.category}: {item.message}"
+                    for item in latest_paper_check.findings
+                    if item.status in {"error", "needs_human_verification"}
+                ]
+                if warnings:
+                    submission_blockers.append(
+                        {
+                            "project_id": project.id,
+                            "path": self.paths.relative(
+                                self.projects.path_for(project) / "paper" / "check_report.md"
+                            ),
+                            "warnings": warnings,
+                        }
+                    )
             blocker_path = self.projects.path_for(project) / "paper"
             for report in blocker_path.glob("*/check_report.md"):
                 text = report.read_text(encoding="utf-8")
@@ -382,6 +401,21 @@ class ResearchWorkbench:
 
     def project_detail(self, project_id: str) -> dict[str, Any]:
         project = self.projects.get(project_id)
+        try:
+            paper_workspace = self.paper.workspace_state(project.id)
+        except PaperWorkspaceError:
+            paper_workspace = {
+                "initialized": False,
+                "paper": None,
+                "sections": [],
+                "citations": [],
+                "claim_links": [],
+                "patches": [],
+                "reviews": [],
+                "snapshots": [],
+                "checks": None,
+                "capabilities": self.paper.capabilities(),
+            }
         return {
             "project": project.model_dump(mode="json"),
             "warnings": self.project_warnings(project),
@@ -405,6 +439,7 @@ class ResearchWorkbench:
             "coverage": self.experiment_tracker.coverage(project.id),
             "stale_state": self.experiment_tracker.inspect_stale(project.id),
             "experiment_capabilities": self.experiment_tracker.capabilities(),
+            "paper_workspace": paper_workspace,
         }
 
     def create_project(self, **values: str | None) -> Project:
@@ -903,6 +938,73 @@ class ResearchWorkbench:
                 draft_id = f"draft:{draft['relative_path']}"
                 node(draft_id, "draft", draft["title"], draft["relative_path"])
                 edge(draft_id, project.id, "included in")
+            try:
+                paper = self.paper.get_paper(project.id)
+                sections = self.paper.sections(project.id)
+                section_index = {item.id: item for item in sections}
+                node(
+                    paper.id,
+                    "workspace_paper",
+                    paper.title,
+                    self.paths.relative(self.projects.path_for(project) / "paper" / "paper.yaml"),
+                )
+                edge(paper.id, project.id, "belongs to")
+                for section in sections:
+                    node(
+                        section.id,
+                        "draft_section",
+                        section.title,
+                        section.relative_path,
+                    )
+                    edge(section.id, paper.id, "section of")
+                for link in self.paper.refresh_claim_links(project.id):
+                    if link.section_id:
+                        edge(link.claim_id, link.section_id, "appears in")
+                for citation in self.paper.refresh_citations(project.id):
+                    citation_id = f"citation:{citation.key}"
+                    node(citation_id, "citation", citation.key)
+                    edge(citation.source_id, citation_id, "registered as")
+                    for occurrence in citation.occurrences:
+                        if occurrence.section_id:
+                            edge(citation_id, occurrence.section_id, "cited in")
+                for kind, records in (
+                    ("table", summary["tables"]),
+                    ("figure", summary["figures"]),
+                ):
+                    for record in records:
+                        for occurrence in record.get("draft_occurrences", []):
+                            matching_section = next(
+                                (
+                                    item
+                                    for item in section_index.values()
+                                    if item.relative_path == occurrence.get("relative_path")
+                                    and item.start_char
+                                    <= int(occurrence.get("offset", -1))
+                                    < item.end_char
+                                ),
+                                None,
+                            )
+                            if matching_section:
+                                edge(record["id"], matching_section.id, "appears in")
+                for review in self.paper.list_reviews(project.id):
+                    node(review.id, "review", review.reviewer_label)
+                    edge(review.id, paper.id, "reviews")
+                    for concern in review.concerns:
+                        node(concern.id, "review_concern", concern.text[:90])
+                        edge(concern.id, review.id, "raised in")
+                        if concern.section_id:
+                            edge(concern.id, concern.section_id, "affects")
+                        for claim_id in concern.claim_ids:
+                            edge(concern.id, claim_id, "challenges")
+                        for experiment_id in concern.experiment_ids:
+                            edge(concern.id, experiment_id, "motivates")
+                        for evidence_id in concern.evidence_ids:
+                            edge(evidence_id, concern.id, "addresses")
+                for snapshot in self.paper.list_snapshots(project.id):
+                    node(snapshot.id, "submission_snapshot", snapshot.phase)
+                    edge(snapshot.id, paper.id, "captures")
+            except PaperWorkspaceError:
+                pass
             for task in AgentTaskService(self.workspace).list(project.id):
                 node(task.id, "agent_task", task.title)
                 edge(task.id, project.id, "linked to")

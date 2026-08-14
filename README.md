@@ -61,8 +61,10 @@ chatbot dashboard, or a second source of truth.
   defaults, and checking readiness without printing secrets.
 - Result, table, figure, and claim registries that trace values back to run IDs
   and warn when evidence is missing.
-- Paper initialization, checks, LaTeX build hooks, and local submission
-  packaging for ACL, NeurIPS, ICLR, ICML, and arXiv placeholders.
+- An [evidence-constrained paper workspace](docs/paper-workspace.md) with
+  section navigation, reviewed grounded patches, claim/citation/asset
+  provenance, review/rebuttal tracking, snapshots, anonymity checks,
+  fixed-command LaTeX builds, and allowlisted submission packages.
 - Manual and shell-safe agent execution bridges that write task result records.
 - Optional OpenAI-compatible model calls through environment variables.
 - Paper Card and Idea Card generation as Markdown plus YAML metadata.
@@ -334,12 +336,11 @@ local server and watcher:
 
 ## Roadmap
 
-- Richer experiment and run record helpers with immutable audit trails.
 - Stronger domain-tuned evidence classification and numeric-unit parsing.
 - Agent task queues and configured external backend command runners.
 - Additional provider adapters and local command backends where they add real capability.
-- Official venue template importers and stricter submission packaging.
-- Reproducibility checks across papers, claims, experiments, and drafts.
+- Versioned importers for official venue templates and requirement profiles.
+- Deeper cross-document reproducibility checks and manuscript-level statistics.
 
 ResearchInfra should grow as a dependable research substrate, not as a monolith.
 The v1 goal is a clear foundation that can support future ingestion, writing,

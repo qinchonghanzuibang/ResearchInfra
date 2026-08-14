@@ -7,6 +7,16 @@ layout changes explicit.
 
 ## Unreleased
 
+- Add an evidence-constrained Paper workspace with stable section navigation,
+  optimistic file editing, reviewable grounded patches, claim/draft mappings,
+  conservative related-work suggestions, citation insertion, and paper-aware
+  table and figure occurrences.
+- Add consolidated paper checks, fixed-command local LaTeX builds, versioned
+  venue profiles, explicit anonymity and lifecycle transitions, fingerprinted
+  snapshots, and allowlisted submission packages.
+- Add preview-first reviewer-feedback import, canonical concern tracking,
+  experiment/claim/section/revision linkages, rebuttal state, camera-ready
+  author review, and Paper/Reviews/Submission browser and CLI workflows.
 - Add a remote-server-first reproducible experiment layer with secret-free OS
   user profiles, system OpenSSH, remote Slurm, durable manifests, restart-safe
   reconciliation, local/remote Git comparison, remote Conda/GPU provenance,

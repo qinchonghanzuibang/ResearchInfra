@@ -10,6 +10,8 @@ import pytest
 
 from researchinfra.application.services import ResearchWorkbench
 from researchinfra.experiment_tracking import ExperimentTracker
+from researchinfra.paper_workspace import PaperWorkspaceService
+from researchinfra.sources import SourceRegistry
 from researchinfra.workflows import ExperimentService, ProjectService
 from researchinfra.workspace import init_workspace
 
@@ -138,13 +140,13 @@ def test_complete_reproducible_experiment_dogfood(tmp_path: Path) -> None:
     assert any(item["claim_id"] == claim.id for item in stale["affected_claims"])
 
     tracker.regenerate_analysis(project.id, analysis.id)
-    tracker.generate_table(
+    table = tracker.generate_table(
         project_id=project.id,
         analysis_id=analysis.id,
         table_id=table.id,
         title=table.title,
     )
-    tracker.generate_figure(
+    figure = tracker.generate_figure(
         project_id=project.id,
         analysis_id=analysis.id,
         figure_id=figure.id,
@@ -155,6 +157,142 @@ def test_complete_reproducible_experiment_dogfood(tmp_path: Path) -> None:
     assert not any(item["stale"] for item in current["analyses"])
     assert not any(item["stale"] for item in current["tables"])
     assert not any(item["stale"] for item in current["figures"])
+
+    # Continue the same canonical objects through the complete paper lifecycle.
+    sources = SourceRegistry(workspace)
+    source_one = sources.add(
+        "https://example.test/dogfood-one",
+        source_id="src-dogfood-one",
+        source_type="paper",
+        title="Dogfood Source One",
+        authors=["Fixture Author"],
+        year=2025,
+        doi="10.0000/dogfood.one",
+    )
+    sources.add(
+        "https://example.test/dogfood-two",
+        source_id="src-dogfood-two",
+        source_type="paper",
+        title="Dogfood Source Two",
+        authors=["Fixture Author"],
+        year=2024,
+        arxiv_id="2401.00001",
+    )
+    paper_service = PaperWorkspaceService(workspace, writing_provider=None)
+    paper = paper_service.initialize(project.id, venue_profile_id="arxiv")
+    paper = paper_service.update_paper(project.id, {"claims": [claim.id]})
+    markdown = next(path for path in paper.source_files if path.endswith("main.md"))
+    source_file = workspace / markdown
+    original_hash = next(
+        item["content_hash"]
+        for item in paper_service.workspace_state(project.id)["source_files"]
+        if item["relative_path"] == markdown
+    )
+    dogfood_text = (
+        "# Dogfood Paper\n\n## Results\n\n"
+        f"{claim.text}\n\n## Limitations\n\nThis is testing-only fixture prose.\n"
+    )
+    paper_service.files.write(markdown, dogfood_text, expected_hash=original_hash)
+    links = paper_service.refresh_claim_links(project.id)
+    assert links[0].match_status == "exact"
+    assert links[0].numeric_status == "ambiguous"
+
+    citation = paper_service.create_citation_from_source(project.id, source_one.id)
+    current_hash = next(
+        item["content_hash"]
+        for item in paper_service.workspace_state(project.id)["source_files"]
+        if item["relative_path"] == markdown
+    )
+    inserted = paper_service.insert_citation(
+        project.id,
+        target_file=markdown,
+        key=citation.key,
+        offset=len(source_file.read_text(encoding="utf-8")),
+        expected_hash=current_hash,
+    )
+    current_hash = inserted["content_hash"]
+    inserted_table = paper_service.insert_artifact(
+        project.id,
+        kind="table",
+        object_id=table.id,
+        target_file=markdown,
+        offset=len(source_file.read_text(encoding="utf-8")),
+        expected_hash=current_hash,
+    )
+    inserted_figure = paper_service.insert_artifact(
+        project.id,
+        kind="figure",
+        object_id=figure.id,
+        target_file=markdown,
+        offset=len(source_file.read_text(encoding="utf-8")),
+        expected_hash=inserted_table["content_hash"],
+        caption="Testing-only dogfood result figure",
+    )
+    assert inserted_figure["occurrence"]["fingerprint"]
+
+    report = paper_service.run_checks(project.id)
+    assert any(
+        item.category == "Numbers" and item.status == "needs_human_verification"
+        for item in report.findings
+    )
+    unavailable_build = paper_service.build(project.id)
+    assert unavailable_build.status in {"succeeded", "failed", "unavailable"}
+    paper_service.transition_phase(project.id, "anonymous_submission", confirmed=True)
+    anonymous = paper_service.create_snapshot(
+        project.id, phase="anonymous_submission", confirmed=True
+    )
+    assert anonymous.source_files and anonymous.check_report_id
+
+    preview = paper_service.preview_review(
+        reviewer_label="Reviewer Dogfood",
+        content="- Link the changed result to the existing experiment.\n- Clarify the limitation.",
+        source_format="markdown",
+    )
+    review = paper_service.import_review(
+        project.id,
+        reviewer_label=preview["reviewer_label"],
+        overall_review=preview["overall_review"],
+        source_format="markdown",
+        accepted_concerns=preview["candidates"],
+    )
+    concern = paper_service.update_concern(
+        project.id,
+        review.id,
+        review.concerns[0].id,
+        {
+            "experiment_ids": [experiment_id],
+            "status": "revision_required",
+            "planned_action": "Revise only after reviewing the changed structured result.",
+        },
+    )
+    latest_hash = next(
+        item["content_hash"]
+        for item in paper_service.workspace_state(project.id)["source_files"]
+        if item["relative_path"] == markdown
+    )
+    revision_patch = paper_service.propose_patch(
+        project.id,
+        target_file=markdown,
+        action="manual",
+        start_char=len(source_file.read_text(encoding="utf-8")),
+        end_char=len(source_file.read_text(encoding="utf-8")),
+        proposed_text="\nReviewer-linked fixture clarification.\n",
+        concern_ids=[concern.id],
+    )
+    assert revision_patch.original_hash == latest_hash
+    _accepted, revision = paper_service.accept_patch(project.id, revision_patch.id)
+    assert revision.concern_ids == [concern.id]
+    assert paper_service.revision_diff(project.id, anonymous.id)["files"]
+
+    paper_service.update_paper(
+        project.id,
+        {"paper_authors": [{"name": "Dogfood Author", "affiliation_ids": []}]},
+    )
+    paper_service.transition_phase(project.id, "camera_ready", confirmed=True)
+    package_dir, archive, manifest = paper_service.create_package(
+        project.id, phase="camera_ready", confirmed=True
+    )
+    assert package_dir.is_dir() and archive.is_file() and manifest["files"]
 
     imported_path = project_path / "external-metrics.json"
     imported_path.write_text(json.dumps({"metrics": {"score": 0.5}}), encoding="utf-8")

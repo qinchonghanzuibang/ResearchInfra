@@ -40,6 +40,7 @@ export type Project = {
   status: string
   ideas: string[]
   papers: string[]
+  sources: string[]
   readings: string[]
   claims: string[]
   experiments: string[]
@@ -150,6 +151,44 @@ export type ProjectDetail = {
   coverage: any
   stale_state: any
   experiment_capabilities: Record<string, any>
+  paper_workspace: PaperWorkspace
+}
+
+export type PaperWorkspace = {
+  paper: {
+    id: string
+    title: string
+    short_title?: string
+    abstract?: string
+    phase: string
+    anonymous: boolean
+    venue_profile_id?: string
+    paper_authors: Array<{ name: string; email?: string; affiliation_ids: string[] }>
+    affiliations: Array<{ id: string; name: string; address?: string }>
+    claims: string[]
+    tables: string[]
+    figures: string[]
+  } | null
+  sections: Array<{
+    id: string
+    title: string
+    level: number
+    relative_path: string
+    start_char: number
+    end_char: number
+    content_hash: string
+  }>
+  source_files: DraftFile[]
+  patches: Array<any>
+  claim_links: Array<any>
+  citations: Array<any>
+  related_work: { cited: any[]; relevant_not_cited: any[]; candidate_notice: string }
+  checks: { id: string; findings: Array<any>; source_fingerprint: string } | null
+  reviews: Array<any>
+  snapshots: Array<any>
+  revisions: Array<any>
+  stale_state: any
+  capabilities: Record<string, any>
 }
 
 export type DraftFile = {

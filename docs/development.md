@@ -98,11 +98,13 @@ redaction; CI never needs an SSH server, GPU, or local Slurm installation.
 
 Playwright starts the real packaged-style FastAPI/Vite build and runs Chromium
 against temporary workspaces. `test:e2e` covers launcher, PDF extraction,
-bibliography correction, hash duplicates, evidence saving, and security/error
-cases. `test:e2e:visual` captures launcher, onboarding, Import, Library, claims,
-graph, and Settings at 1440×900, 1280×800, and 1024×768 in both appearances and
-runs focused axe checks. Local reports and test results are ignored; CI uploads
-screenshots, traces, and videos when a run fails.
+bibliography correction, hash duplicates, evidence saving, the Paper → Reviews
+→ Submission lifecycle, and security/error cases. The visual project captures
+launcher, onboarding, Import, Library, claims, graph, Settings, Paper, citation
+and asset panels, checks, Reviews, and Submission at 1440×900, 1280×800, and
+1024×768 in both appearances and runs focused axe checks. Local reports and
+test results are ignored; CI uploads screenshots, traces, and videos when a run
+fails.
 
 ## Wheel verification without a virtual environment
 
@@ -114,12 +116,14 @@ python -m pip install --no-deps --target "$WHEEL_TARGET" dist/*.whl
 PYTHONPATH="$WHEEL_TARGET" python -m researchinfra ui --help
 PYTHONPATH="$WHEEL_TARGET" python -c \
   "from pathlib import Path; import researchinfra.web; print(list((Path(researchinfra.web.__file__).parent / 'static').iterdir()))"
+PYTHONPATH="$WHEEL_TARGET" python -c \
+  "from researchinfra.paper_workspace import PaperWorkspaceService; print(PaperWorkspaceService.__name__)"
 ```
 
 Launcher and direct-workspace package smoke tests should use separate temporary
-preference and workspace directories. The wheel contains the built SPA plus all
-backend import services; Node and Playwright are development/CI dependencies,
-not runtime requirements.
+preference and workspace directories. The wheel contains the built SPA plus the
+import, experiment, paper, review, and submission services; Node and Playwright
+are development/CI dependencies, not runtime requirements.
 
 Remove the temporary target when finished. This does not install anything into
 Conda `base` and does not create a local virtual environment.

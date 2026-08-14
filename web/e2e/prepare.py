@@ -11,6 +11,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from researchinfra.experiment_tracking import ExperimentTracker
+from researchinfra.paper_workspace import PaperWorkspaceService
 from researchinfra.remote_execution import RemoteProfileStore
 from researchinfra.schemas import (
     ArtifactRecord,
@@ -35,6 +36,7 @@ def main() -> None:
     shutil.copytree(REPOSITORY / "examples" / "v1-loop", ROOT / "visual-workspace")
     add_visual_comparison_document(ROOT / "visual-workspace")
     add_visual_experiment(ROOT / "visual-workspace")
+    add_visual_paper(ROOT / "visual-workspace")
     write_text_pdf(
         ROOT / "browser-paper.pdf",
         "ResearchInfra exact browser evidence text for grounded claims.",
@@ -237,6 +239,16 @@ def add_visual_experiment(workspace: Path) -> None:
             default_partition="gpu",
             default_resources={"gres": "gpu:a100:1"},
         )
+    )
+
+
+def add_visual_paper(workspace: Path) -> None:
+    """Initialize a deterministic paper and citation registry for browser dogfooding."""
+
+    service = PaperWorkspaceService(workspace, writing_provider=None)
+    service.initialize("project-evidence-loop", venue_profile_id="arxiv")
+    service.create_citation_from_source(
+        "project-evidence-loop", "src-demo-source", key="DemoSource2026"
     )
 
 

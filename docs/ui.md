@@ -121,7 +121,7 @@ relationship.
 
 Projects → Claims provides **Find evidence** suggestions. Supporting,
 contradictory, and unclear labels are triage hints only: attachment does not
-change the conservative support state. Projects → Draft can extract candidate
+change the conservative support state. Projects → Paper can extract candidate
 claims with exact source spans; the user may edit, reject, or accept each one.
 Only acceptance writes a canonical Claim. Library document multi-select builds
 an evidence-cited comparison matrix and leaves unavailable cells as
@@ -146,5 +146,16 @@ debug launch has the same explicit confirmation and project path containment.
 Analysis and Coverage expose exact selected runs, aggregation sample sizes,
 comparison assumptions, missing baseline/ablation runs, incomplete seeds, and
 failures. Results generates provenance-bearing tables and figures. Stale
-callouts appear in Experiments, Results, Claims, and Drafts when source evidence
+callouts appear in Experiments, Results, Claims, and Paper when source evidence
 changes; no draft number is updated automatically.
+
+## Paper, reviews, and submission
+
+Projects → Paper provides section navigation, a safe editor and preview,
+reviewable grounded patches, claim verification, citation insertion,
+provenance-bearing table/figure insertion, and consolidated checks. Projects →
+Reviews previews untrusted manual feedback before accepted concerns become
+canonical, then links concerns to sections, claims, experiments, evidence,
+plans, and responses. Projects → Submission manages explicit identity/phase
+transitions, builds, fingerprinted snapshots, revision history, and allowlisted
+packages. See the [paper workspace guide](paper-workspace.md).

@@ -41,7 +41,7 @@ export const project = {
   research_question: "How does provenance survive editing?",
   motivation: "Reliable research state",
   status: "active",
-  ideas: [], papers: [], readings: [], claims: [], experiments: [], artifacts: [],
+  ideas: [], papers: [], sources: ["src-demo"], readings: [], claims: [], experiments: [], artifacts: [],
   open_questions: [], decisions: [], risks: [], next_actions: ["Review evidence"],
   target_venue: "arxiv",
   owner: "Researcher",
@@ -75,4 +75,11 @@ export const projectDetail = {
   coverage: { planned_baselines: [], completed_baselines: [], missing_baselines: [], planned_ablations: [], completed_ablations: [], missing_ablations: [], seed_coverage: {}, failed_runs: [], interrupted_runs: [] },
   stale_state: { analyses: [], tables: [], figures: [], affected_claims: [], affected_drafts: [], warning: null },
   experiment_capabilities: {},
+  paper_workspace: {
+    paper: { id: "paper-demo", title: "Inspectable Research", phase: "drafting", anonymous: true, venue_profile_id: "arxiv", paper_authors: [], affiliations: [], claims: [], tables: [], figures: [] },
+    sections: [], source_files: [], patches: [], claim_links: [], citations: [],
+    related_work: { cited: [], relevant_not_cited: [], candidate_notice: "Workspace sources only." },
+    checks: null, reviews: [], snapshots: [], revisions: [], stale_state: {},
+    capabilities: { assisted_drafting: false, latexmk: false, pdflatex: false },
+  },
 }

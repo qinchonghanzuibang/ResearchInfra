@@ -1503,6 +1503,8 @@ class ExperimentTracker:
         if analysis.stale:
             raise ExperimentTrackingError("Regenerate the stale analysis before its figure.")
         try:
+            matplotlib = importlib.import_module("matplotlib")
+            matplotlib.use("Agg", force=True)
             pyplot = importlib.import_module("matplotlib.pyplot")
         except ModuleNotFoundError as exc:
             raise ExecutionUnavailableError(

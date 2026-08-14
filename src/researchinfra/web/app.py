@@ -57,12 +57,15 @@ from researchinfra.web.api_models import (
     BibliographyImportRequest,
     CandidateClaimAcceptanceRequest,
     CandidateClaimExtractionRequest,
+    CitationCreateRequest,
+    CitationInsertRequest,
     ClaimCreateRequest,
     ClaimUpdateRequest,
     CollectionResponse,
     ComparisonRequest,
     ConfirmedRequest,
     DashboardResponse,
+    DraftPatchRequest,
     DraftUpdateRequest,
     EvidenceAttachmentRequest,
     EvidenceCreateRequest,
@@ -78,8 +81,12 @@ from researchinfra.web.api_models import (
     NumericClaimCheckRequest,
     ObjectResponse,
     OnboardingUpdateRequest,
+    PaperArtifactInsertRequest,
     PaperInitRequest,
     PaperPackageRequest,
+    PaperPhaseRequest,
+    PaperSnapshotRequest,
+    PaperUpdateRequest,
     ProjectCreateRequest,
     ProjectResponse,
     ProjectUpdateRequest,
@@ -89,6 +96,9 @@ from researchinfra.web.api_models import (
     RemoteMetricRefreshRequest,
     RemoteProfileRequest,
     RemoteSubmitRequest,
+    ReviewConcernUpdateRequest,
+    ReviewImportRequest,
+    ReviewPreviewRequest,
     RunCreateRequest,
     RunFileImportRequest,
     RunFilePreviewRequest,
@@ -101,6 +111,7 @@ from researchinfra.web.api_models import (
     TableGenerateRequest,
     TensorBoardImportRequest,
     UrlImportRequest,
+    VenueProfileImportRequest,
     WandbImportRequest,
     WandbPreviewRequest,
     WorkspaceCreateRequest,
@@ -1255,6 +1266,182 @@ def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIR
             ).__dict__
         }
 
+    @router.get("/projects/{project_id}/paper", response_model=ObjectResponse)
+    def paper_workspace(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.paper.workspace_state(project_id)}
+
+    @router.patch("/projects/{project_id}/paper", response_model=ObjectResponse)
+    def update_paper(project_id: str, payload: PaperUpdateRequest) -> dict[str, Any]:
+        item = workbench.paper.update_paper(project_id, payload.changes())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/paper/sections", response_model=CollectionResponse)
+    def paper_sections(project_id: str) -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.paper.sections(project_id)]
+        return {"items": items, "total": len(items)}
+
+    @router.get("/projects/{project_id}/paper/related-work", response_model=ObjectResponse)
+    def paper_related_work(project_id: str) -> dict[str, Any]:
+        return {"item": workbench.paper.related_work(project_id)}
+
+    @router.post(
+        "/projects/{project_id}/paper/patches",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def create_paper_patch(project_id: str, payload: DraftPatchRequest) -> dict[str, Any]:
+        item = workbench.paper.propose_patch(project_id, **payload.model_dump())
+        return {
+            "item": {
+                **item.model_dump(mode="json"),
+                "diff": workbench.paper.patch_diff(item),
+            }
+        }
+
+    @router.get("/projects/{project_id}/paper/patches", response_model=CollectionResponse)
+    def paper_patches(project_id: str) -> dict[str, Any]:
+        items = [
+            {
+                **item.model_dump(mode="json"),
+                "diff": workbench.paper.patch_diff(item),
+            }
+            for item in workbench.paper.list_patches(project_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/paper/patches/{patch_id}/accept",
+        response_model=ObjectResponse,
+    )
+    def accept_paper_patch(project_id: str, patch_id: str) -> dict[str, Any]:
+        patch, revision = workbench.paper.accept_patch(project_id, patch_id)
+        return {
+            "item": {
+                "patch": patch.model_dump(mode="json"),
+                "revision": revision.model_dump(mode="json"),
+            }
+        }
+
+    @router.post(
+        "/projects/{project_id}/paper/patches/{patch_id}/reject",
+        response_model=ObjectResponse,
+    )
+    def reject_paper_patch(project_id: str, patch_id: str) -> dict[str, Any]:
+        item = workbench.paper.reject_patch(project_id, patch_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post(
+        "/projects/{project_id}/paper/citations",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def create_paper_citation(project_id: str, payload: CitationCreateRequest) -> dict[str, Any]:
+        item = workbench.paper.create_citation_from_source(
+            project_id, payload.source_id, key=payload.key
+        )
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/paper/citations/insert", response_model=ObjectResponse)
+    def insert_paper_citation(project_id: str, payload: CitationInsertRequest) -> dict[str, Any]:
+        return {"item": workbench.paper.insert_citation(project_id, **payload.model_dump())}
+
+    @router.post("/projects/{project_id}/paper/artifacts/insert", response_model=ObjectResponse)
+    def insert_paper_artifact(
+        project_id: str, payload: PaperArtifactInsertRequest
+    ) -> dict[str, Any]:
+        return {"item": workbench.paper.insert_artifact(project_id, **payload.model_dump())}
+
+    @router.post("/projects/{project_id}/paper/check", response_model=ObjectResponse)
+    def run_paper_checks(project_id: str) -> dict[str, Any]:
+        item = workbench.paper.run_checks(project_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/paper/build", response_model=ObjectResponse)
+    def build_paper(project_id: str) -> dict[str, Any]:
+        _require_local_execution(execution_enabled)
+        item = workbench.paper.build(project_id)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/paper/snapshots", response_model=CollectionResponse)
+    def paper_snapshots(project_id: str) -> dict[str, Any]:
+        items = [
+            item.model_dump(mode="json") for item in workbench.paper.list_snapshots(project_id)
+        ]
+        return {"items": items, "total": len(items)}
+
+    @router.post(
+        "/projects/{project_id}/paper/snapshots",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def create_paper_snapshot(project_id: str, payload: PaperSnapshotRequest) -> dict[str, Any]:
+        item = workbench.paper.create_snapshot(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get(
+        "/projects/{project_id}/paper/snapshots/{snapshot_id}/diff",
+        response_model=ObjectResponse,
+    )
+    def paper_snapshot_diff(project_id: str, snapshot_id: str) -> dict[str, Any]:
+        return {"item": workbench.paper.revision_diff(project_id, snapshot_id)}
+
+    @router.post("/projects/{project_id}/paper/package", response_model=ObjectResponse)
+    def create_paper_package(project_id: str, payload: PaperSnapshotRequest) -> dict[str, Any]:
+        package_dir, zip_path, manifest = workbench.paper.create_package(
+            project_id, **payload.model_dump()
+        )
+        return {
+            "item": {
+                "package_path": workbench.paths.relative(package_dir),
+                "zip_path": workbench.paths.relative(zip_path),
+                "manifest": manifest,
+            }
+        }
+
+    @router.post("/projects/{project_id}/paper/phase", response_model=ObjectResponse)
+    def transition_paper_phase(project_id: str, payload: PaperPhaseRequest) -> dict[str, Any]:
+        item = workbench.paper.transition_phase(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/paper/venue-profile", response_model=ObjectResponse)
+    def register_venue_profile(
+        project_id: str, payload: VenueProfileImportRequest
+    ) -> dict[str, Any]:
+        item = workbench.paper.register_venue_profile(project_id, payload.source_path)
+        return {"item": item.model_dump(mode="json")}
+
+    @router.post("/projects/{project_id}/reviews/preview", response_model=ObjectResponse)
+    def preview_review(project_id: str, payload: ReviewPreviewRequest) -> dict[str, Any]:
+        workbench.projects.get(project_id)
+        return {"item": workbench.paper.preview_review(**payload.model_dump())}
+
+    @router.post(
+        "/projects/{project_id}/reviews",
+        response_model=ObjectResponse,
+        status_code=201,
+    )
+    def import_review(project_id: str, payload: ReviewImportRequest) -> dict[str, Any]:
+        item = workbench.paper.import_review(project_id, **payload.model_dump())
+        return {"item": item.model_dump(mode="json")}
+
+    @router.get("/projects/{project_id}/reviews", response_model=CollectionResponse)
+    def reviews(project_id: str) -> dict[str, Any]:
+        items = [item.model_dump(mode="json") for item in workbench.paper.list_reviews(project_id)]
+        return {"items": items, "total": len(items)}
+
+    @router.patch(
+        "/projects/{project_id}/reviews/{review_id}/concerns/{concern_id}",
+        response_model=ObjectResponse,
+    )
+    def update_review_concern(
+        project_id: str,
+        review_id: str,
+        concern_id: str,
+        payload: ReviewConcernUpdateRequest,
+    ) -> dict[str, Any]:
+        item = workbench.paper.update_concern(project_id, review_id, concern_id, payload.changes())
+        return {"item": item.model_dump(mode="json")}
+
     @router.post("/projects/{project_id}/paper-check", response_model=ObjectResponse)
     def paper_check(project_id: str, venue: str | None = None) -> dict[str, Any]:
         warnings, path = SubmissionService(workbench.workspace).check(project_id, venue=venue)
@@ -1274,9 +1461,9 @@ def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIR
 
     @router.post("/projects/{project_id}/paper/init", response_model=ObjectResponse)
     def init_paper(project_id: str, payload: PaperInitRequest) -> dict[str, Any]:
-        tex_path, metadata_path = SubmissionService(workbench.workspace).init(
-            project_id, venue=payload.venue
-        )
+        item = workbench.paper.initialize(project_id, venue_profile_id=payload.venue)
+        tex_path = next((path for path in item.source_files if path.endswith("main.tex")), None)
+        metadata_path = workbench.projects.path_for(project_id) / "paper" / "paper.yaml"
         workbench.audit_path_mutation(
             path=metadata_path,
             object_type="paper",
@@ -1286,8 +1473,9 @@ def _api_router(workbench: WorkbenchSession, *, execution_enabled: bool) -> APIR
         )
         return {
             "item": {
-                "tex_path": workbench.paths.relative(tex_path),
+                "tex_path": tex_path,
                 "metadata_path": workbench.paths.relative(metadata_path),
+                "paper": item.model_dump(mode="json"),
             }
         }
 

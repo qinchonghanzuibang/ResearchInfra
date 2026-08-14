@@ -77,9 +77,12 @@ explicit evidence.
 
 ## Paper And Submission
 
-Project-local paper files live under `paper/<venue>/`. Submission packages live
-under `submissions/<venue>/<phase>/`. Checks look for missing sections,
-citations, results, claim support, references, and venue metadata issues.
+Project-local paper files live under `paper/<venue>/`; canonical prose remains
+Markdown/LaTeX/BibTeX. Additive metadata, claim occurrences, citations,
+reviewable patches, checks, reviews, revisions, and fingerprinted snapshots
+preserve the chain from evidence to publication. Submission packages live under
+`submissions/<venue>/<phase>/` and use a strict allowlist. See the
+[paper workspace guide](paper-workspace.md).
 
 ## Agent Task
 

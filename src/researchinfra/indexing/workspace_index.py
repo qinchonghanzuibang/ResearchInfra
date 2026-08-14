@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 from collections.abc import Iterator
@@ -246,6 +247,10 @@ class WorkspaceIndex:
                 continue
             if "node_modules" in relative.parts or ".git" in relative.parts:
                 continue
+            if "paper" in relative.parts and set(relative.parts) & {"builds", "checks"}:
+                continue
+            if "snapshots" in relative.parts and "sources" in relative.parts:
+                continue
             files.append(path)
         return sorted(files)
 
@@ -258,6 +263,29 @@ class WorkspaceIndex:
                 continue
             project_id = _project_id_from_path(path, self.workspace)
             modified_at = path.stat().st_mtime
+            if "/paper/" in f"/{relative}" and path.suffix.lower() in {
+                ".md",
+                ".markdown",
+                ".tex",
+            }:
+                for index, section in enumerate(_paper_sections(content, path), start=1):
+                    object_id = (
+                        "section-index-"
+                        + hashlib.sha256(
+                            f"{relative}:{section['title']}:{index}".encode()
+                        ).hexdigest()[:12]
+                    )
+                    yield {
+                        "object_key": f"paper_section:{object_id}:{relative}",
+                        "object_type": "paper_section",
+                        "object_id": object_id,
+                        "title": section["title"][:300],
+                        "content": section["content"],
+                        "relative_path": relative,
+                        "project_id": project_id,
+                        "modified_at": modified_at,
+                    }
+                continue
             if path.suffix.lower() in {".yaml", ".yml", ".json"}:
                 try:
                     data = (
@@ -269,7 +297,9 @@ class WorkspaceIndex:
                     data = None
                 yielded = False
                 for record in _record_mappings(data):
-                    object_id = str(record.get("id") or record.get("claim_id") or path.stem)
+                    object_id = str(
+                        record.get("id") or record.get("claim_id") or record.get("key") or path.stem
+                    )
                     object_type = _object_type(object_id, relative)
                     title = str(
                         record.get("title") or record.get("name") or record.get("text") or object_id
@@ -329,7 +359,7 @@ class WorkspaceIndex:
 
 def _record_mappings(data: Any) -> Iterator[dict[str, Any]]:
     if isinstance(data, dict):
-        if "id" in data or "claim_id" in data:
+        if "id" in data or "claim_id" in data or {"key", "source_id", "bibtex"} <= set(data):
             yield data
         for value in data.values():
             yield from _record_mappings(value)
@@ -362,14 +392,26 @@ def _object_type(object_id: str, relative_path: str) -> str:
         "figure-": "figure",
         "claim-": "claim",
         "task-": "agent_task",
+        "section-": "paper_section",
+        "snapshot-": "submission_snapshot",
     }
+    if "-concern-" in object_id:
+        return "review_concern"
+    if object_id.startswith("review-"):
+        return "review"
     for prefix, object_type in prefixes.items():
         if object_id.startswith(prefix):
             return object_type
     if "/draft/" in f"/{relative_path}":
         return "draft"
+    if relative_path.endswith("/paper/citations.yaml"):
+        return "citation_context"
+    if "/reviews/" in f"/{relative_path}":
+        return "review"
+    if "/submissions/snapshots/" in f"/{relative_path}":
+        return "submission_snapshot"
     if "/paper/" in f"/{relative_path}":
-        return "draft"
+        return "paper"
     if "/experiments/analyses/" in f"/{relative_path}":
         return "analysis"
     if "/experiments/groups/" in f"/{relative_path}":
@@ -396,11 +438,38 @@ def _text_title(content: str, path: Path) -> str:
     return path.stem.replace("-", " ").replace("_", " ").title()
 
 
+def _paper_sections(content: str, path: Path) -> list[dict[str, str]]:
+    if path.suffix.lower() in {".md", ".markdown"}:
+        matches = list(re.finditer(r"(?m)^#{1,6}\s+(.+?)\s*$", content))
+    else:
+        matches = list(
+            re.finditer(
+                r"\\(?:section|subsection|subsubsection|paragraph)\*?\{([^{}]+)\}",
+                content,
+            )
+        )
+    return [
+        {
+            "title": match.group(1).strip(),
+            "content": content[match.start() : matches[index + 1].start()]
+            if index + 1 < len(matches)
+            else content[match.start() :],
+        }
+        for index, match in enumerate(matches)
+    ]
+
+
 def _navigation_target(object_type: str, object_id: str) -> str:
     if object_type == "project":
         return f"/projects/{object_id}"
     if object_type in {"claim", "evidence_span"}:
         return f"/projects?focus={object_id}"
+    if object_type in {"paper_section", "citation_context", "paper"}:
+        return f"/projects?tab=paper&focus={object_id}"
+    if object_type in {"review", "review_concern"}:
+        return f"/projects?tab=reviews&focus={object_id}"
+    if object_type == "submission_snapshot":
+        return f"/projects?tab=submission&focus={object_id}"
     if object_type in {"source", "document", "reading", "paper", "idea"}:
         return f"/library?focus={object_id}"
     if object_type == "agent_task":

@@ -456,11 +456,123 @@ class RetrievalCorpus:
                     project_ids=[project.id],
                 )
             )
+            paper_dir = project_path / "paper"
+            for path in sorted(
+                {
+                    *paper_dir.glob("**/*.md"),
+                    *paper_dir.glob("**/*.markdown"),
+                    *paper_dir.glob("**/*.tex"),
+                }
+            ):
+                if set(path.relative_to(paper_dir).parts) & {
+                    "builds",
+                    "checks",
+                    "patches",
+                    "revisions",
+                }:
+                    continue
+                text = path.read_text(encoding="utf-8")
+                relative = self.paths.relative(path)
+                for index, section in enumerate(_paper_sections(text, path), start=1):
+                    section_id = (
+                        "paper-section-"
+                        + hashlib.sha256(
+                            f"{relative}:{section['title']}:{index}".encode()
+                        ).hexdigest()[:12]
+                    )
+                    units.append(
+                        _unit(
+                            unit_id=f"paper_section:{project.id}:{section_id}",
+                            object_id=section_id,
+                            object_type="paper_section",
+                            title=section["title"],
+                            content=section["content"],
+                            relative_path=relative,
+                            project_ids=[project.id],
+                            start_char=section["start_char"],
+                            end_char=section["end_char"],
+                        )
+                    )
+            citations = read_yaml_mapping(paper_dir / "citations.yaml").get("citations", [])
+            for citation in citations:
+                if not isinstance(citation, dict) or not citation.get("key"):
+                    continue
+                contexts = "\n".join(
+                    str(item.get("context") or "")
+                    for item in citation.get("occurrences", [])
+                    if isinstance(item, dict)
+                )
+                units.append(
+                    _unit(
+                        unit_id=f"citation:{project.id}:{citation['key']}",
+                        object_id=str(citation["key"]),
+                        object_type="citation_context",
+                        title=str(citation.get("title") or citation["key"]),
+                        content="\n".join(
+                            filter(
+                                None,
+                                [
+                                    str(citation.get("bibtex") or ""),
+                                    contexts,
+                                ],
+                            )
+                        ),
+                        relative_path=self.paths.relative(paper_dir / "citations.yaml"),
+                        project_ids=[project.id],
+                        source_id=str(citation.get("source_id") or "") or None,
+                    )
+                )
+            for path in sorted((project_path / "reviews").glob("review-*.yaml")):
+                review = read_yaml_mapping(path)
+                review_id = str(review.get("id") or path.stem)
+                units.append(
+                    _unit(
+                        unit_id=f"review:{project.id}:{review_id}",
+                        object_id=review_id,
+                        object_type="review",
+                        title=str(review.get("reviewer_label") or review_id),
+                        content=str(review.get("overall_review") or ""),
+                        relative_path=self.paths.relative(path),
+                        project_ids=[project.id],
+                    )
+                )
+                for concern in review.get("concerns", []):
+                    if not isinstance(concern, dict) or not concern.get("id"):
+                        continue
+                    response = str(concern.get("response") or "")
+                    units.append(
+                        _unit(
+                            unit_id=f"review_concern:{project.id}:{concern['id']}",
+                            object_id=str(concern["id"]),
+                            object_type="review_concern",
+                            title=str(concern.get("text") or concern["id"])[:160],
+                            content="\n".join(
+                                filter(None, [str(concern.get("text") or ""), response])
+                            ),
+                            relative_path=self.paths.relative(path),
+                            project_ids=[project.id],
+                        )
+                    )
+            for path in sorted(
+                (project_path / "submissions" / "snapshots").glob("*/snapshot.yaml")
+            ):
+                snapshot = read_yaml_mapping(path)
+                snapshot_id = str(snapshot.get("id") or path.parent.name)
+                units.append(
+                    _unit(
+                        unit_id=f"submission_snapshot:{project.id}:{snapshot_id}",
+                        object_id=snapshot_id,
+                        object_type="submission_snapshot",
+                        title=f"{snapshot.get('phase', 'submission')} snapshot",
+                        content=json.dumps(snapshot, ensure_ascii=False, default=str),
+                        relative_path=self.paths.relative(path),
+                        project_ids=[project.id],
+                    )
+                )
             for path in sorted(
                 {
                     *project_path.glob("draft/*.md"),
                     *project_path.glob("draft/*.tex"),
-                    *project_path.glob("paper/**/*.tex"),
                     *project_path.glob("experiments/**/*.yaml"),
                     *project_path.glob("tables/*.yaml"),
                     *project_path.glob("figures/*.yaml"),
@@ -1547,6 +1659,12 @@ def _navigation_target(
             tab = "claims"
         elif object_type == "draft":
             tab = "draft"
+        elif object_type in {"paper_section", "citation_context"}:
+            tab = "paper"
+        elif object_type in {"review", "review_concern"}:
+            tab = "reviews"
+        elif object_type == "submission_snapshot":
+            tab = "submission"
         else:
             tab = "overview"
         return f"/projects/{project_ids[0]}?tab={tab}"
@@ -1689,6 +1807,29 @@ def _path_object_type(path: Path) -> str:
     if "figures" in path.parts:
         return "figure"
     return "file"
+
+
+def _paper_sections(content: str, path: Path) -> list[dict[str, Any]]:
+    if path.suffix.lower() in {".md", ".markdown"}:
+        matches = list(re.finditer(r"(?m)^#{1,6}\s+(.+?)\s*$", content))
+    else:
+        matches = list(
+            re.finditer(
+                r"\\(?:section|subsection|subsubsection|paragraph)\*?\{([^{}]+)\}",
+                content,
+            )
+        )
+    return [
+        {
+            "title": match.group(1).strip(),
+            "content": content[match.start() : matches[index + 1].start()]
+            if index + 1 < len(matches)
+            else content[match.start() :],
+            "start_char": match.start(),
+            "end_char": matches[index + 1].start() if index + 1 < len(matches) else len(content),
+        }
+        for index, match in enumerate(matches)
+    ]
 
 
 def _text_title(text: str, path: Path) -> str:
