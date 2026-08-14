@@ -1,6 +1,8 @@
 import builtins
 
+from researchinfra.agent_runtime import AgentRuntimeService
 from researchinfra.cli import run
+from researchinfra.workflows import ProjectService
 
 
 def test_cli_help(capsys) -> None:  # type: ignore[no-untyped-def]
@@ -50,6 +52,118 @@ def test_cli_ui_rejects_accidental_public_binding(tmp_path, capsys) -> None:  # 
 
     assert exit_code == 2
     assert "Refusing a non-loopback bind" in capsys.readouterr().err
+
+
+def test_cli_durable_agent_lifecycle(tmp_path, capsys, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    workspace = tmp_path / "agent-workspace"
+    assert run(["init", str(workspace)]) == 0
+    capsys.readouterr()
+    project, _ = ProjectService(workspace).create(name="CLI Agent Runtime")
+    monkeypatch.setenv("RESEARCHINFRA_ENABLE_FAKE_AGENT", "1")
+
+    assert (
+        run(
+            [
+                "agent",
+                "create",
+                "--project",
+                project.id,
+                "--workspace",
+                str(workspace),
+                "--type",
+                "analysis",
+                "--title",
+                "Verify the durable CLI path",
+                "--backend",
+                "fake",
+                "--expected-output",
+                "A reviewed proposal",
+            ]
+        )
+        == 0
+    )
+    output = capsys.readouterr().out
+    task_id = next(
+        line.split(": ", 1)[1]
+        for line in output.splitlines()
+        if line.startswith("Created Agent Task")
+    )
+
+    assert (
+        run(
+            [
+                "agent",
+                "list",
+                "--project",
+                project.id,
+                "--workspace",
+                str(workspace),
+            ]
+        )
+        == 0
+    )
+    assert task_id in capsys.readouterr().out
+    assert run(["agent", "backend", "list", "--workspace", str(workspace)]) == 0
+    assert "fake\tavailable=true\tconfigured=true" in capsys.readouterr().out
+
+    runtime = AgentRuntimeService(workspace, enable_test_backend=True)
+    gate = next(
+        item
+        for item in runtime.list_approvals(project.id, status="pending")
+        if item.task_id == task_id and item.kind == "execution"
+    )
+    assert (
+        run(
+            [
+                "agent",
+                "approve",
+                gate.id,
+                "--project",
+                project.id,
+                "--workspace",
+                str(workspace),
+                "--hash",
+                gate.payload_hash,
+                "--yes",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run(
+            [
+                "agent",
+                "run",
+                task_id,
+                "--project",
+                project.id,
+                "--workspace",
+                str(workspace),
+                "--backend",
+                "fake",
+                "--yes",
+            ]
+        )
+        == 0
+    )
+    assert "needs_review" in capsys.readouterr().out
+    attempt = runtime.list_attempts(project.id, task_id)[0]
+    assert (
+        run(
+            [
+                "agent",
+                "logs",
+                attempt.id,
+                "--project",
+                project.id,
+                "--workspace",
+                str(workspace),
+            ]
+        )
+        == 0
+    )
+    assert "deterministic backend completed" in capsys.readouterr().out
 
 
 def test_cli_remote_profile_lifecycle_is_secret_free(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]

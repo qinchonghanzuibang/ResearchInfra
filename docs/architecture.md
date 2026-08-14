@@ -14,42 +14,47 @@ authentication, and provider-specific assumptions.
 3. **Workspace services** create and inspect local directory layouts, registries,
    and project-local artifacts.
 4. **Registries** collect source-grounded and run-grounded state into durable
-   YAML/Markdown files for results, tables, figures, claims, paper checks,
-   submissions, and agent task results.
-5. **Agent backends** route tasks to manual workflows, local tools, API-backed
-   agents, or future integrations such as Codex, Claude Code, OpenHands, and
-   OpenClaw.
-6. **Model providers** route inference to provider adapters such as
+   YAML/Markdown files for results, tables, figures, claims, paper checks, and
+   submissions.
+5. **The agent runtime** owns durable task DAGs, context snapshots, attempts,
+   events, scheduling, cancellation, retries, verification, approvals, patch
+   review, and structured handoffs. It composes existing project, experiment,
+   paper, claim, and evidence services instead of creating parallel sources of
+   truth.
+6. **Agent backends** expose capabilities and execute a bounded request. Manual,
+   explicit-argv shell, installed Codex/Claude Code CLIs, and configured API,
+   OpenHands, or OpenClaw endpoints share the same attempt contract.
+7. **Model providers** route inference to provider adapters such as
    OpenAI-compatible APIs, LiteLLM, Ollama, Anthropic, OpenRouter, and vLLM.
-7. **Skills** package reusable research workflows as local YAML metadata plus
+8. **Skills** package reusable research workflows as local YAML metadata plus
    Markdown prompt templates that can be overridden per workspace.
-8. **Application services** under `researchinfra.application` compose the
+9. **Application services** under `researchinfra.application` compose the
    existing domain registries for both browser queries and safe mutations.
-9. **The versioned FastAPI layer** under `researchinfra.web` exposes those
+10. **The versioned FastAPI layer** under `researchinfra.web` exposes those
    services to the bundled React application. It accepts only a validated
    workspace root and workspace-relative file references.
-10. **The SQLite indexes** under `.researchinfra/cache/` are derived from canonical
+11. **The SQLite indexes** under `.researchinfra/cache/` are derived from canonical
     files, disposable, and rebuilt at startup or after external file changes.
     Retrieval units keep object, project, source, document, chunk, offset, and
     relative-path provenance. FTS5 provides lexical ranking; provider-scoped
     embeddings add semantic ranking; hybrid search uses Reciprocal Rank Fusion
     rather than mixing incomparable raw scores.
-11. **Application preferences** use `platformdirs` for launcher recents and
+12. **Application preferences** use `platformdirs` for launcher recents and
     onboarding display state. They are local product preferences, not research
     evidence and not repository files.
-12. **Import services** own analysis, normalization, duplicate decisions,
+13. **Import services** own analysis, normalization, duplicate decisions,
     streaming storage, durable work state, extraction, and index refresh. Both
     CLI and HTTP adapters invoke this layer directly.
-13. **Experiment tracking** writes an atomic run registry plus per-run YAML,
+14. **Experiment tracking** writes an atomic run registry plus per-run YAML,
     logs, config snapshots, metrics, artifact manifests, run groups, and
     analyses. Tables and figures depend on analysis fingerprints, so derived
     outputs can be checked for staleness.
-14. **Execution backends** share one run/provenance contract. Local execution
+15. **Execution backends** share one run/provenance contract. Local execution
     is a guarded debugging backend. The remote-first backend sends bounded JSON
     through the system OpenSSH client; a fixed remote agent invokes direct
     processes or Slurm with argv, writes a manifest, and returns structured
     status. SSH credentials remain in OpenSSH/agent/keychain state.
-15. **The paper workspace** keeps Markdown, LaTeX, BibTeX, and `paper.yaml`
+16. **The paper workspace** keeps Markdown, LaTeX, BibTeX, and `paper.yaml`
     canonical while recording section identities, evidence-constrained patch
     proposals, claim/draft mappings, citations, asset occurrences, reviews,
     revisions, checks, builds, and submission snapshots in project-local files.
@@ -95,6 +100,17 @@ fixed allowlist and excludes credentials, caches, repository internals, and
 unsafe paths. LaTeX builds use fixed argv and are disabled by the API on remote
 bindings.
 
+Agent routes and CLI commands invoke the same `AgentRuntimeService`. The
+runtime selects exact canonical objects and workspace-relative files into a
+fingerprinted context bundle, then creates a new attempt. Coding attempts run
+on deterministic branches in operating-system temporary Git worktrees;
+non-coding attempts use the project directory. Backend output is recorded as a
+proposal, declared verification produces a separate report, and consequential
+patch, paper, experiment, or claim mutations require a payload-hash-bound human
+decision. SSE is a view over durable JSONL events, not the source of execution
+state. Restart reconciliation marks uncertain attempts interrupted and blocks
+the task for inspection.
+
 ## Import data flow
 
 The launcher selects one validated workspace for the application facade. A
@@ -137,18 +153,23 @@ symlinks; environment secrets and Git remote credentials are redacted; log
 reads and remote transfers are bounded. Git capture is read-only and never
 commits, pushes, or synchronizes source.
 
-The v1 execution bridge is intentionally narrow. Manual task runs print
-instructions and write result files. Shell task runs execute only
-task-declared `safe_commands` and require `--yes`. External agent wrappers must
-record status, stdout, stderr, and setup/configuration gaps instead of modifying
-files silently.
+Agent execution is deliberately bounded. Shell tasks execute only reviewed
+`safe_commands` as explicit argv and never through a shell. Installed Codex and
+Claude Code CLIs run only when enabled; API-style backends require an explicit
+endpoint and store only credential environment-variable names. Coding changes
+remain isolated until diff review. Agent-reported completion never becomes
+verified evidence, accepted prose, a launched experiment, a canonical claim,
+or integrated code without the corresponding service boundary and approval.
+Unsafe paths, refs, dependency cycles, stale hashes, cross-task approvals,
+secret-like context, and non-loopback execution are rejected.
 
 ## Extension Points
 
 - Add schema-specific file readers and writers under the package without
   changing workspace layout.
 - Add concrete model providers by subclassing `ModelProvider`.
-- Add concrete agent runners by subclassing `AgentBackend`.
+- Add agent runners by subclassing `AgentBackend` and declaring honest
+  capabilities while preserving the runtime attempt and approval contract.
 - Add workspace-local skills as `skills/<category>/<skill-name>.yaml` plus an
   optional Markdown prompt template.
 - Add venue templates under `templates/venues/<venue>/`.

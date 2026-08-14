@@ -531,32 +531,58 @@ makes all previewed concerns canonical only after inspection. See the
 
 ## Agent Tasks
 
-Create task specs for future human-approved backend execution:
+Create a durable, human-gated task directly from the CLI:
 
 ```bash
-researchinfra agent task create \
+researchinfra agent create \
   --project project-grounded-evaluation-study \
   --workspace /tmp/ri-demo \
-  --type writing \
-  --title "Draft limitations section"
-researchinfra agent task list \
+  --type coding \
+  --title "Implement the reviewed parser" \
+  --backend codex \
+  --repository repositories/study \
+  --depends-on task-literature-0001 \
+  --context-file projects/project-grounded-evaluation-study/project.yaml \
+  --verify "python -m pytest tests/test_parser.py"
+researchinfra agent list \
   --project project-grounded-evaluation-study \
   --workspace /tmp/ri-demo
-researchinfra agent task show task-writing-0001 \
+researchinfra agent show TASK_ID \
   --project project-grounded-evaluation-study \
   --workspace /tmp/ri-demo
-researchinfra agent run task-writing-0001 \
+researchinfra agent run TASK_ID \
   --project project-grounded-evaluation-study \
   --workspace /tmp/ri-demo \
-  --backend manual \
-  --dry-run
+  --backend codex \
+  --yes
+researchinfra agent logs ATTEMPT_ID \
+  --project project-grounded-evaluation-study --workspace /tmp/ri-demo
+researchinfra agent diff PATCH_ID \
+  --project project-grounded-evaluation-study --workspace /tmp/ri-demo
+researchinfra agent verify TASK_ID \
+  --project project-grounded-evaluation-study --workspace /tmp/ri-demo
+researchinfra agent approve APPROVAL_ID \
+  --project project-grounded-evaluation-study --workspace /tmp/ri-demo \
+  --hash SHA256 --yes
+researchinfra agent retry TASK_ID \
+  --project project-grounded-evaluation-study --workspace /tmp/ri-demo --yes
+researchinfra agent cancel TASK_ID \
+  --project project-grounded-evaluation-study --workspace /tmp/ri-demo
 ```
 
-Task specs live under `projects/<project-slug>/agents/tasks/` and record context
-files, expected outputs, constraints, verification commands, and suggested
-backend. Manual runs print readable Markdown instructions by default; pass
-`--format yaml` when machine-readable output is needed. Non-dry runs write
-`agents/results/<task-id>-manual.yaml`. The shell backend can run only
-`safe_commands` already present in the task spec, and only with `--yes`.
-Codex, Claude Code, and OpenHands wrappers report setup/configuration guidance
-unless an explicit local command bridge is configured.
+`agent plan --goal ... --file plan.yaml` validates and prints a proposed DAG
+without creating or launching tasks. `agent backend list` and `agent backend
+test BACKEND` report executable, configuration, version, and declared
+capabilities. Installed and enabled Codex/Claude Code CLIs execute through real
+adapters; OpenHands, OpenClaw, and generic API backends require an explicit
+supported endpoint. Credentials remain owned by the CLI or named environment
+variables and are never printed or persisted.
+
+Task, attempt, context, event, log, patch, verification, approval, and handoff
+records live under `projects/<project-slug>/agents/`. The shell backend executes
+only task-declared commands as explicit argv after approval; no shell is
+invoked. Agent output remains proposed until declared verification and human
+acceptance. Coding patches stay on isolated task branches until their exact
+diff hash is accepted. The legacy `agent task create/list/show` and manual
+dry-run form remain available for existing scripts. See the
+[agent runtime guide](agents.md) for the complete lifecycle and trust model.

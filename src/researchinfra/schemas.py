@@ -42,6 +42,11 @@ EvidenceKind = Literal[
     "review_concern",
     "submission_snapshot",
     "draft_patch",
+    "agent_attempt",
+    "agent_patch",
+    "agent_verification",
+    "agent_approval",
+    "agent_handoff",
 ]
 
 
@@ -1358,29 +1363,404 @@ class Review(ResearchInfraModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+AgentTaskStatus = Literal[
+    "queued",
+    "blocked",
+    "ready",
+    "running",
+    "waiting_for_agent",
+    "waiting_for_human",
+    "verifying",
+    "needs_review",
+    "completed",
+    "failed",
+    "cancelled",
+]
+
+AgentTaskType = Literal[
+    "coding",
+    "experiment",
+    "writing",
+    "review",
+    "latex",
+    "literature",
+    "analysis",
+    "claim",
+    "planning",
+]
+
+AgentCapability = Literal[
+    "read_files",
+    "edit_files",
+    "execute_commands",
+    "git",
+    "model_calls",
+    "long_running",
+    "streaming",
+    "resume",
+    "remote",
+]
+
+
+class AgentRepositoryScope(ResearchInfraModel):
+    """Explicit repository boundary for coding work."""
+
+    relative_path: str | None = None
+    source_branch: str | None = None
+    base_sha: str | None = None
+    target_branch: str | None = None
+    protected_branches: list[str] = Field(default_factory=lambda: ["main", "master"])
+
+
+class AgentRemoteExperimentScope(ResearchInfraModel):
+    """References to the existing experiment runtime rather than a second executor."""
+
+    experiment_id: str | None = None
+    remote_profile_id: str | None = None
+    run_id: str | None = None
+
+
+class AgentContextSelection(ResearchInfraModel):
+    """User-reviewed selection used to build a bounded context bundle."""
+
+    object_ids: list[str] = Field(default_factory=list)
+    relative_paths: list[str] = Field(default_factory=list)
+    include_project_summary: bool = True
+    include_claims: bool = False
+    include_runs: bool = False
+    include_paper_sections: bool = False
+    include_review_concerns: bool = False
+    include_task_history: bool = False
+
+
+class AgentBudget(ResearchInfraModel):
+    """Optional limits; unavailable usage remains unavailable."""
+
+    max_attempts: int = Field(default=1, ge=1, le=20)
+    timeout_seconds: int = Field(default=1800, ge=1, le=86_400)
+    token_budget: int | None = Field(default=None, ge=1)
+    cost_budget_usd: float | None = Field(default=None, ge=0)
+
+
+class AgentRetryPolicy(ResearchInfraModel):
+    """Retry behavior without overwriting prior attempts."""
+
+    refresh_context: bool = False
+    allow_revised_instruction: bool = True
+    retry_failed_dependencies: bool = False
+
+
+class AgentExecutionPolicy(ResearchInfraModel):
+    """Auditable execution boundary; coding defaults resolve to a Git worktree."""
+
+    isolation: Literal["automatic", "project", "git_worktree"] = "automatic"
+    command_mode: Literal["explicit_argv"] = "explicit_argv"
+    require_clean_repository: bool = True
+
+
+class AgentApprovalPolicy(ResearchInfraModel):
+    """Visible gates for potentially consequential actions."""
+
+    before_execution: bool = True
+    before_commands: bool = True
+    before_patch_acceptance: bool = True
+    before_experiment_submission: bool = True
+    before_writing_acceptance: bool = True
+    before_claim_acceptance: bool = True
+    propagate_cancellation: bool = False
+
+
+class AgentVerificationPolicy(ResearchInfraModel):
+    """Declared checks run after an agent claims completion."""
+
+    commands: list[list[str]] = Field(default_factory=list)
+    required_files: list[str] = Field(default_factory=list)
+    schema_files: list[str] = Field(default_factory=list)
+    researchinfra_checks: list[str] = Field(default_factory=list)
+    require_all: bool = True
+
+
+class AgentOutputPolicy(ResearchInfraModel):
+    """Controls how reviewed output may affect a repository or canonical state."""
+
+    proposal_only: bool = True
+    integration: Literal["keep_branch", "create_commit", "merge_feature_branch"] = "keep_branch"
+    target_branch: str | None = None
+    allow_github_pr: bool = False
+
+
+class AgentStatusHistoryEntry(ResearchInfraModel):
+    """Durable task transition."""
+
+    status: AgentTaskStatus
+    reason: str | None = None
+    attempt_id: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentAttemptSummary(ResearchInfraModel):
+    """Small reference retained on the task; full attempts are separate files."""
+
+    attempt_id: str
+    number: int = Field(ge=1)
+    status: Literal["queued", "running", "completed", "failed", "cancelled", "interrupted"]
+    backend: str
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class AgentTask(ResearchInfraModel):
-    """A task record for a human-in-the-loop or automated agent backend."""
+    """Backward-compatible durable task in a reviewed research DAG."""
 
     id: str = Field(..., min_length=1)
     title: str = Field(..., min_length=1)
-    task_type: Literal["coding", "experiment", "writing", "review", "latex"] | None = None
+    task_type: AgentTaskType | None = None
     project_id: str | None = None
+    parent_task_id: str | None = None
+    dependency_ids: list[str] = Field(default_factory=list)
+    child_task_ids: list[str] = Field(default_factory=list)
+    priority: int = Field(default=50, ge=0, le=100)
+    owner: str = "researcher"
     backend: str = Field(..., min_length=1)
     suggested_backend: str | None = None
+    model: str | None = None
+    capability_requirements: list[AgentCapability] = Field(default_factory=list)
+    workspace_scope: list[str] = Field(default_factory=list)
+    repository_scope: AgentRepositoryScope | None = None
+    remote_experiment_scope: AgentRemoteExperimentScope | None = None
+    context_selection: AgentContextSelection = Field(default_factory=AgentContextSelection)
+    context_bundle_id: str | None = None
     context_files: list[str] = Field(default_factory=list)
     expected_outputs: list[str] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
     safe_commands: list[str] = Field(default_factory=list)
     verification_commands: list[str] = Field(default_factory=list)
+    execution_policy: AgentExecutionPolicy = Field(default_factory=AgentExecutionPolicy)
+    budget: AgentBudget = Field(default_factory=AgentBudget)
+    retry_policy: AgentRetryPolicy = Field(default_factory=AgentRetryPolicy)
+    approval_policy: AgentApprovalPolicy = Field(default_factory=AgentApprovalPolicy)
+    verification_policy: AgentVerificationPolicy = Field(default_factory=AgentVerificationPolicy)
+    output_policy: AgentOutputPolicy = Field(default_factory=AgentOutputPolicy)
     prompt: str | None = None
-    status: Literal["queued", "running", "needs_review", "completed", "failed", "cancelled"] = (
-        "queued"
-    )
+    status: AgentTaskStatus = "queued"
+    status_history: list[AgentStatusHistoryEntry] = Field(default_factory=list)
+    attempt_history: list[AgentAttemptSummary] = Field(default_factory=list)
+    current_attempt_id: str | None = None
+    cancellation_requested: bool = False
+    dependency_override: bool = False
+    blocked_reason: str | None = None
     inputs: dict[str, Any] = Field(default_factory=dict)
     outputs: dict[str, Any] = Field(default_factory=dict)
     requires_human_approval: bool = True
     created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
     completed_at: datetime | None = None
+
+
+class AgentContextFile(ResearchInfraModel):
+    """Fingerprint and bounded content for one context file."""
+
+    relative_path: str
+    sha256: str = Field(min_length=64, max_length=64)
+    size_bytes: int = Field(ge=0)
+    provenance: str
+    content: str | None = None
+    truncated: bool = False
+
+
+class AgentContextObject(ResearchInfraModel):
+    """Canonical object included in a context bundle."""
+
+    object_id: str
+    object_type: str
+    provenance: str
+    content: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentContextBundle(ResearchInfraModel):
+    """Exact, inspectable research context delivered to one attempt."""
+
+    id: str
+    task_id: str
+    project_id: str
+    included_object_ids: list[str] = Field(default_factory=list)
+    objects: list[AgentContextObject] = Field(default_factory=list)
+    files: list[AgentContextFile] = Field(default_factory=list)
+    provenance: list[str] = Field(default_factory=list)
+    redactions: list[str] = Field(default_factory=list)
+    fingerprint: str = Field(min_length=64, max_length=64)
+    generated_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentBackendReadiness(ResearchInfraModel):
+    """Honest capability and configuration report for an adapter."""
+
+    backend: str
+    available: bool
+    configured: bool
+    executable: str | None = None
+    version: str | None = None
+    capabilities: list[AgentCapability] = Field(default_factory=list)
+    message: str
+
+
+class AgentVerificationResult(ResearchInfraModel):
+    """One typed verification outcome."""
+
+    id: str
+    kind: Literal[
+        "command",
+        "file_exists",
+        "schema",
+        "unit_test",
+        "researchinfra",
+        "experiment",
+        "paper",
+        "custom",
+    ]
+    label: str
+    passed: bool
+    status: Literal["passed", "failed", "unavailable", "skipped"]
+    command: list[str] = Field(default_factory=list)
+    exit_code: int | None = None
+    stdout: str | None = None
+    stderr: str | None = None
+    duration_seconds: float | None = None
+
+
+class AgentVerificationReport(ResearchInfraModel):
+    """Verification is distinct from agent completion and human acceptance."""
+
+    id: str
+    task_id: str
+    attempt_id: str
+    passed: bool
+    results: list[AgentVerificationResult] = Field(default_factory=list)
+    fingerprint: str = Field(min_length=64, max_length=64)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentAttempt(ResearchInfraModel):
+    """Immutable-history execution attempt."""
+
+    id: str
+    task_id: str
+    project_id: str
+    number: int = Field(ge=1)
+    backend: str
+    backend_version: str | None = None
+    model: str | None = None
+    status: Literal["queued", "running", "completed", "failed", "cancelled", "interrupted"]
+    context_bundle_id: str
+    context_fingerprint: str = Field(min_length=64, max_length=64)
+    prompt_fingerprint: str = Field(min_length=64, max_length=64)
+    invocation: list[str] = Field(default_factory=list)
+    task_branch: str | None = None
+    worktree_locator: str | None = None
+    log_path: str | None = None
+    output: dict[str, Any] = Field(default_factory=dict)
+    output_paths: list[str] = Field(default_factory=list)
+    patch_id: str | None = None
+    verification_report_id: str | None = None
+    agent_claimed_complete: bool = False
+    token_usage: int | None = None
+    cost_usd: float | None = None
+    usage_available: bool = False
+    error: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    duration_seconds: float | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentEvent(ResearchInfraModel):
+    """Compact durable event; large output stays in bounded logs."""
+
+    id: str
+    sequence: int = Field(ge=1)
+    task_id: str
+    attempt_id: str | None = None
+    type: Literal[
+        "queued",
+        "started",
+        "status",
+        "log",
+        "tool_action",
+        "file_changed",
+        "verification",
+        "approval_requested",
+        "approval_granted",
+        "approval_rejected",
+        "completed",
+        "failed",
+        "cancelled",
+        "handoff",
+    ]
+    message: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentApprovalGate(ResearchInfraModel):
+    """Hash-bound human decision for one consequential action."""
+
+    id: str
+    task_id: str
+    attempt_id: str | None = None
+    kind: Literal["execution", "command", "patch", "writing_patch", "experiment", "claim"]
+    object_id: str | None = None
+    payload_hash: str = Field(min_length=64, max_length=64)
+    policy: str
+    status: Literal["pending", "approved", "rejected", "stale"] = "pending"
+    requested_at: datetime = Field(default_factory=utc_now)
+    decided_at: datetime | None = None
+    decided_by: str | None = None
+    note: str | None = None
+
+
+class AgentPatchFile(ResearchInfraModel):
+    """Changed-file summary for a coding patch."""
+
+    path: str
+    additions: int = Field(default=0, ge=0)
+    deletions: int = Field(default=0, ge=0)
+    status: str = "modified"
+
+
+class AgentPatchArtifact(ResearchInfraModel):
+    """Reviewable, hash-bound coding output."""
+
+    id: str
+    task_id: str
+    attempt_id: str
+    repository: str
+    task_branch: str
+    base_sha: str = Field(min_length=7)
+    resulting_sha: str | None = None
+    files: list[AgentPatchFile] = Field(default_factory=list)
+    additions: int = Field(default=0, ge=0)
+    deletions: int = Field(default=0, ge=0)
+    diff_path: str
+    diff_hash: str = Field(min_length=64, max_length=64)
+    verification_report_id: str | None = None
+    status: Literal["proposed", "accepted", "rejected", "revision_requested", "stale"] = "proposed"
+    created_at: datetime = Field(default_factory=utc_now)
+    decided_at: datetime | None = None
+
+
+class AgentHandoff(ResearchInfraModel):
+    """Structured bounded handoff, never a raw conversation transcript."""
+
+    id: str
+    source_task_id: str
+    target_task_id: str
+    target_backend: str | None = None
+    summary: str
+    artifact_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    unresolved_issues: list[str] = Field(default_factory=list)
+    verification_status: Literal["passed", "failed", "unavailable", "not_run"] = "not_run"
+    recommended_next_action: str
+    created_at: datetime = Field(default_factory=utc_now)
 
 
 class Skill(ResearchInfraModel):
@@ -1437,6 +1817,10 @@ class AgentBackendConfig(ResearchInfraModel):
     command: list[str] = Field(default_factory=list)
     working_directory: str | None = None
     environment: dict[str, str] = Field(default_factory=dict)
+    endpoint: HttpUrl | None = None
+    token_environment_variable: str | None = None
+    capabilities: list[AgentCapability] = Field(default_factory=list)
+    timeout_seconds: int = Field(default=1800, ge=1, le=86_400)
     enabled: bool = False
 
 

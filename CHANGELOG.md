@@ -7,6 +7,22 @@ layout changes explicit.
 
 ## Unreleased
 
+- Add a durable research-agent runtime with backward-compatible typed DAG
+  tasks, dependency scheduling, bounded provenance-bearing context bundles,
+  immutable attempt history, restart reconciliation, cancellation, retries,
+  budgets, compact events/SSE, structured handoffs, and metadata-only auditing.
+- Add real capability-reporting Codex and Claude Code CLI adapters, explicit
+  endpoint-based API/OpenHands/OpenClaw adapters, reviewed argv-only shell
+  execution, deterministic test injection, honest readiness, bounded/redacted
+  logs and environments, and non-loopback execution denial.
+- Add clean-repository Git worktree isolation, deterministic task branches,
+  first-class binary-safe patch artifacts, declared verification, stale-hash
+  rejection, protected-branch policies, and explicit keep-branch/create-commit/
+  non-protected-feature-merge integration.
+- Add agent proposal boundaries for Paper Workspace patches, experiment
+  launches, and claim candidates; typed agent API and CLI lifecycles; evidence
+  graph provenance; and an Agents workbench with Queue, DAG, Task Inspector,
+  Live Execution, Patch Review, Approval Inbox, and History.
 - Add an evidence-constrained Paper workspace with stable section navigation,
   optimistic file editing, reviewable grounded patches, claim/draft mappings,
   conservative related-work suggestions, citation insertion, and paper-aware

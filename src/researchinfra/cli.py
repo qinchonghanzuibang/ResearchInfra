@@ -7,15 +7,18 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import sys
 import threading
 import webbrowser
 from collections.abc import Sequence
+from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
 
 from researchinfra import __version__
+from researchinfra.agent_runtime import AgentRuntimeError, AgentRuntimeService
 from researchinfra.cards import CardError, IdeaCardService, PaperCardService
 from researchinfra.claims import ClaimService
 from researchinfra.discovery import (
@@ -59,7 +62,6 @@ from researchinfra.skills import READING_MODES, SkillError, SkillNotFoundError, 
 from researchinfra.sources import SourceNotFoundError, SourceRegistry, SourceRegistryError
 from researchinfra.submission import SubmissionService
 from researchinfra.workflows import (
-    AGENT_RUN_BACKENDS,
     DRAFT_SECTIONS,
     TASK_TYPES,
     VENUES,
@@ -829,7 +831,11 @@ def build_parser() -> argparse.ArgumentParser:
     agent_run.add_argument("task_id", help="Agent task id.")
     agent_run.add_argument("--project", required=True, help="Project id or slug.")
     agent_run.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
-    agent_run.add_argument("--backend", required=True, choices=AGENT_RUN_BACKENDS)
+    agent_run.add_argument(
+        "--backend",
+        required=True,
+        help="Configured backend id (manual, shell, codex, claude-code, api, or openhands).",
+    )
     agent_run.add_argument("--dry-run", action="store_true", help="Print actions without writing.")
     agent_run.add_argument(
         "--format",
@@ -842,6 +848,93 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Approve task-declared shell commands.",
     )
+
+    agent_create = agent_subparsers.add_parser(
+        "create", help="Create a durable task in the research-agent DAG."
+    )
+    agent_create.add_argument("--project", required=True)
+    agent_create.add_argument("--workspace", required=True)
+    agent_create.add_argument("--type", required=True)
+    agent_create.add_argument("--title", required=True, type=_nonempty)
+    agent_create.add_argument("--backend", default="manual")
+    agent_create.add_argument("--prompt")
+    agent_create.add_argument("--depends-on", action="append", default=[])
+    agent_create.add_argument("--priority", type=int, default=50)
+    agent_create.add_argument("--repository")
+    agent_create.add_argument("--base-branch")
+    agent_create.add_argument("--verify", action="append", default=[])
+    agent_create.add_argument("--expected-output", action="append", default=[])
+    agent_create.add_argument("--context-file", action="append", default=[])
+
+    agent_plan = agent_subparsers.add_parser(
+        "plan", help="Validate and print a proposed task DAG without executing it."
+    )
+    agent_plan.add_argument("--project", required=True)
+    agent_plan.add_argument("--workspace", required=True)
+    agent_plan.add_argument("--goal", required=True, type=_nonempty)
+    agent_plan.add_argument("--file", required=True, help="YAML or JSON list of proposed tasks.")
+
+    agent_list = agent_subparsers.add_parser("list", help="List durable agent tasks.")
+    agent_list.add_argument("--project", required=True)
+    agent_list.add_argument("--workspace", required=True)
+
+    agent_show = agent_subparsers.add_parser("show", help="Show a durable agent task.")
+    agent_show.add_argument("task_id")
+    agent_show.add_argument("--project", required=True)
+    agent_show.add_argument("--workspace", required=True)
+
+    agent_cancel = agent_subparsers.add_parser("cancel", help="Cancel an active task.")
+    agent_cancel.add_argument("task_id")
+    agent_cancel.add_argument("--project", required=True)
+    agent_cancel.add_argument("--workspace", required=True)
+    agent_cancel.add_argument("--propagate", action="store_true", default=None)
+
+    agent_retry = agent_subparsers.add_parser("retry", help="Retry a failed task.")
+    agent_retry.add_argument("task_id")
+    agent_retry.add_argument("--project", required=True)
+    agent_retry.add_argument("--workspace", required=True)
+    agent_retry.add_argument("--instruction")
+    agent_retry.add_argument("--refresh-context", action="store_true")
+    agent_retry.add_argument("--wait", action="store_true")
+    agent_retry.add_argument("--yes", action="store_true")
+
+    for decision in ("approve", "reject"):
+        approval = agent_subparsers.add_parser(
+            decision, help=f"{decision.title()} a hash-bound gate."
+        )
+        approval.add_argument("approval_id")
+        approval.add_argument("--project", required=True)
+        approval.add_argument("--workspace", required=True)
+        approval.add_argument("--hash", required=True, dest="expected_hash")
+        approval.add_argument("--note")
+        approval.add_argument("--yes", action="store_true")
+
+    agent_logs = agent_subparsers.add_parser("logs", help="Read a redacted bounded attempt log.")
+    agent_logs.add_argument("attempt_id")
+    agent_logs.add_argument("--project", required=True)
+    agent_logs.add_argument("--workspace", required=True)
+    agent_logs.add_argument("--tail-bytes", type=int, default=100_000)
+
+    agent_diff = agent_subparsers.add_parser("diff", help="Show a proposed coding patch.")
+    agent_diff.add_argument("patch_id")
+    agent_diff.add_argument("--project", required=True)
+    agent_diff.add_argument("--workspace", required=True)
+
+    agent_verify = agent_subparsers.add_parser("verify", help="Run declared task verification.")
+    agent_verify.add_argument("task_id")
+    agent_verify.add_argument("--attempt")
+    agent_verify.add_argument("--project", required=True)
+    agent_verify.add_argument("--workspace", required=True)
+
+    agent_backend = agent_subparsers.add_parser("backend", help="Inspect agent backends.")
+    agent_backend_subparsers = agent_backend.add_subparsers(
+        dest="agent_backend_command", required=True
+    )
+    for action in ("list", "test"):
+        backend_action = agent_backend_subparsers.add_parser(action)
+        backend_action.add_argument("--workspace", required=True)
+        if action == "test":
+            backend_action.add_argument("backend_id")
 
     return parser
 
@@ -2144,8 +2237,179 @@ def _run_draft(args: argparse.Namespace) -> int:
 
 
 def _run_agent(args: argparse.Namespace) -> int:
+    if args.agent_command in {
+        "create",
+        "plan",
+        "list",
+        "show",
+        "cancel",
+        "retry",
+        "approve",
+        "reject",
+        "logs",
+        "diff",
+        "verify",
+        "backend",
+    }:
+        try:
+            runtime = AgentRuntimeService(args.workspace)
+            if args.agent_command == "create":
+                repository_scope = None
+                if args.repository:
+                    repository_scope = {
+                        "relative_path": args.repository,
+                        "base_branch": args.base_branch,
+                    }
+                task = runtime.create_task(
+                    project_id=args.project,
+                    task_type=args.type,
+                    title=args.title,
+                    backend=args.backend,
+                    prompt=args.prompt,
+                    dependency_ids=args.depends_on,
+                    priority=args.priority,
+                    repository_scope=repository_scope,
+                    verification_policy={
+                        "commands": [shlex.split(command) for command in args.verify]
+                    },
+                    expected_outputs=args.expected_output,
+                    context_selection={"relative_paths": args.context_file},
+                )
+                print(f"Created Agent Task: {task.id}")
+                print(yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False).strip())
+                return 0
+
+            if args.agent_command == "plan":
+                path = Path(args.file).expanduser()
+                if not path.is_file() or path.stat().st_size > 1_000_000:
+                    raise AgentRuntimeError("Agent plan file is missing or exceeds 1 MB.")
+                payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+                tasks = payload.get("tasks") if isinstance(payload, dict) else payload
+                if not isinstance(tasks, list):
+                    raise AgentRuntimeError("Agent plan file must contain a task list.")
+                proposal = runtime.propose_plan(args.project, args.goal, tasks)
+                print(yaml.safe_dump(proposal, sort_keys=False).strip())
+                return 0
+
+            if args.agent_command == "list":
+                tasks = runtime.list_tasks(args.project)
+                if not tasks:
+                    print("No agent tasks.")
+                for task in tasks:
+                    print(
+                        f"{task.id}\t{task.task_type or 'unknown'}\t"
+                        f"{task.status}\t{task.backend}\t{task.title}"
+                    )
+                return 0
+
+            if args.agent_command == "show":
+                task = runtime.get_task(args.project, args.task_id)
+                print(yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False).strip())
+                return 0
+
+            if args.agent_command == "cancel":
+                task = runtime.cancel(args.project, args.task_id, propagate=args.propagate)
+                print(yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False).strip())
+                return 0
+
+            if args.agent_command == "retry":
+                task = runtime.retry(
+                    args.project,
+                    args.task_id,
+                    confirmed=args.yes,
+                    refresh_context=args.refresh_context,
+                    revised_instruction=args.instruction,
+                    asynchronous=not args.wait,
+                )
+                print(yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False).strip())
+                return 0
+
+            if args.agent_command in {"approve", "reject"}:
+                if not args.yes:
+                    raise AgentRuntimeError(
+                        "Approval decisions require explicit confirmation with --yes."
+                    )
+                gate = runtime.decide_approval(
+                    args.project,
+                    args.approval_id,
+                    approve=args.agent_command == "approve",
+                    expected_hash=args.expected_hash,
+                    note=args.note,
+                )
+                print(yaml.safe_dump(gate.model_dump(mode="json"), sort_keys=False).strip())
+                return 0
+
+            if args.agent_command == "logs":
+                print(
+                    runtime.read_log(
+                        args.project,
+                        args.attempt_id,
+                        tail_bytes=args.tail_bytes,
+                    )
+                )
+                return 0
+
+            if args.agent_command == "diff":
+                print(runtime.patch_diff(args.project, args.patch_id))
+                return 0
+
+            if args.agent_command == "verify":
+                report = runtime.verify(args.project, args.task_id, args.attempt)
+                print(yaml.safe_dump(report.model_dump(mode="json"), sort_keys=False).strip())
+                return 0 if report.passed else 2
+
+            reports = runtime.backend_readiness()
+            if args.agent_backend_command == "test":
+                reports = [item for item in reports if item.backend == args.backend_id]
+                if not reports:
+                    raise AgentRuntimeError(f"Agent backend not found: {args.backend_id}")
+            for report in reports:
+                print(
+                    f"{report.backend}\tavailable={str(report.available).lower()}\t"
+                    f"configured={str(report.configured).lower()}\t{report.message}"
+                )
+            if args.agent_backend_command == "list":
+                return 0
+            return 0 if all(item.available and item.configured for item in reports) else 2
+        except (AgentRuntimeError, OSError, ValueError, yaml.YAMLError) as exc:
+            return _error(str(exc), code=2)
+
     service = AgentTaskService(args.workspace)
     if args.agent_command == "run":
+        if args.backend != "manual":
+            try:
+                runtime = AgentRuntimeService(args.workspace)
+                task = runtime.get_task(args.project, args.task_id)
+                if task.backend != args.backend:
+                    task = runtime.update_task(
+                        args.project,
+                        args.task_id,
+                        {"backend": args.backend},
+                    )
+                if args.dry_run:
+                    bundle = runtime.build_context(args.project, args.task_id)
+                    print(
+                        yaml.safe_dump(
+                            {
+                                "status": "dry_run",
+                                "task": task.model_dump(mode="json"),
+                                "context": bundle.model_dump(mode="json"),
+                                "notice": "No backend was invoked.",
+                            },
+                            sort_keys=False,
+                        ).strip()
+                    )
+                    return 0
+                task = runtime.start(
+                    args.project,
+                    args.task_id,
+                    confirmed=args.yes,
+                    asynchronous=False,
+                )
+                print(yaml.safe_dump(task.model_dump(mode="json"), sort_keys=False).strip())
+                return 0 if task.status not in {"failed", "blocked", "cancelled"} else 2
+            except AgentRuntimeError as exc:
+                return _error(str(exc), code=2)
         try:
             result, path = service.run(
                 project_id=args.project,

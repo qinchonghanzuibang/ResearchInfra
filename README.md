@@ -65,7 +65,10 @@ chatbot dashboard, or a second source of truth.
   section navigation, reviewed grounded patches, claim/citation/asset
   provenance, review/rebuttal tracking, snapshots, anonymity checks,
   fixed-command LaTeX builds, and allowlisted submission packages.
-- Manual and shell-safe agent execution bridges that write task result records.
+- A durable [research agent runtime](docs/agents.md) with dependency-aware task
+  scheduling, bounded context bundles, attempt history, event streams,
+  verification, hash-bound approvals, isolated Git worktrees, and structured
+  research handoffs.
 - Optional OpenAI-compatible model calls through environment variables.
 - Paper Card and Idea Card generation as Markdown plus YAML metadata.
 - Pydantic schemas for core research objects:
@@ -75,8 +78,9 @@ chatbot dashboard, or a second source of truth.
 - A file-first workspace layout for sources, memory, projects, experiments,
   runs, figures, tables, drafts, submissions, skills, agents, templates, and
   docs.
-- Agent backend interfaces with placeholder adapters for manual, API, Codex,
-  Claude Code, OpenHands, and OpenClaw workflows.
+- Real capability-reporting backends for manual and shell workflows, installed
+  Codex and Claude Code CLIs, and explicitly configured API, OpenHands, and
+  OpenClaw endpoints. Unconfigured integrations report unavailable honestly.
 - Model provider interfaces with placeholder adapters for OpenAI-compatible
   APIs, LiteLLM, Ollama, Anthropic, OpenRouter, and vLLM.
 - Skill directory conventions for reading, ideation, experiment planning,
@@ -173,6 +177,14 @@ researchinfra model test --workspace my-research --task reading
 ```
 
 Provider checks never print API keys.
+
+Agent backends are configured separately from writing/retrieval model
+providers. `researchinfra agent backend list --workspace my-research` reports
+installed capabilities without claiming unavailable tools are ready. Create a
+bounded task with `researchinfra agent create`, inspect its context and approval
+gate, then run it with `researchinfra agent run ... --yes`. Agent success,
+verification success, and human acceptance remain separate states; see the
+[agent runtime guide](docs/agents.md).
 
 Model defaults are used by model-invoking commands such as `researchinfra skill
 run`, `paper read`, Paper Card creation, and Idea Card generation. In this alpha,
@@ -280,10 +292,13 @@ ResearchInfra separates durable research state from execution.
 - **Workspace initialization** creates a predictable local directory structure
   with starter documentation and placeholders.
 - **Registries** preserve papers, readings, projects, runs, metrics, tables,
-  figures, claims, drafts, paper checks, submissions, and agent results as local
-  files.
-- **Agent backends** describe how tasks may be routed to a human, local command,
-  API service, or agent tool.
+  figures, claims, drafts, paper checks, submissions, and agent runtime records
+  as local files.
+- **Agent runtime** schedules durable DAG tasks, builds explicit context,
+  records attempts/events, isolates coding work, verifies proposed output, and
+  requires human acceptance before canonical mutation.
+- **Agent backends** execute reviewed tasks through a human handoff, explicit
+  argv, installed Codex/Claude Code CLI, or a configured structured API.
 - **Model providers** describe how model inference can be supplied by OpenAI
   compatible APIs, local runtimes, routers, or other providers.
 - **Skills** describe repeatable research workflows that agents may use under
@@ -337,11 +352,10 @@ local server and watcher:
 ## Roadmap
 
 - Stronger domain-tuned evidence classification and numeric-unit parsing.
-- Agent task queues and configured external backend command runners.
 - Additional provider adapters and local command backends where they add real capability.
 - Versioned importers for official venue templates and requirement profiles.
 - Deeper cross-document reproducibility checks and manuscript-level statistics.
 
 ResearchInfra should grow as a dependable research substrate, not as a monolith.
-The v1 goal is a clear foundation that can support future ingestion, writing,
-experiment tracking, and agent execution.
+The v1 goal is a clear foundation for trustworthy ingestion, writing,
+experiment tracking, and reviewed agent execution.

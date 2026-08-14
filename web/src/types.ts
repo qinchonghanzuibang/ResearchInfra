@@ -54,6 +54,145 @@ export type Project = {
   updated_at: string
 }
 
+export type AgentBackendReadiness = {
+  backend: string
+  available: boolean
+  configured: boolean
+  capabilities: string[]
+  version?: string
+  message: string
+}
+
+export type AgentTaskTemplate = {
+  id: string
+  title: string
+  task_type: string
+  prompt: string
+  expected_outputs: string[]
+  capability_requirements: string[]
+}
+
+export type AgentApproval = {
+  id: string
+  task_id: string
+  attempt_id?: string
+  kind: string
+  object_id?: string
+  status: string
+  payload_hash: string
+  policy: string
+  requested_at: string
+  decided_at?: string
+}
+
+export type AgentAttempt = {
+  id: string
+  task_id: string
+  number: number
+  backend: string
+  backend_version?: string
+  model?: string
+  status: string
+  context_bundle_id: string
+  context_fingerprint: string
+  prompt_fingerprint: string
+  log_path?: string
+  patch_id?: string
+  verification_report_id?: string
+  verification_report?: {
+    id: string
+    passed: boolean
+    fingerprint: string
+    results: Array<{
+      id: string
+      kind: string
+      label: string
+      passed: boolean
+      status: string
+      command: string[]
+      exit_code?: number
+      stdout?: string
+      stderr?: string
+      duration_seconds?: number
+    }>
+  }
+  duration_seconds?: number
+  token_usage?: number
+  cost_usd?: number
+  error?: string
+  created_at: string
+}
+
+export type AgentPatch = {
+  id: string
+  task_id: string
+  attempt_id: string
+  repository: string
+  task_branch: string
+  base_sha: string
+  resulting_sha?: string
+  files: Array<{ path: string; additions: number; deletions: number }>
+  additions: number
+  deletions: number
+  diff_hash: string
+  status: string
+}
+
+export type AgentEvent = {
+  id: string
+  sequence: number
+  task_id: string
+  attempt_id?: string
+  type: string
+  message: string
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export type AgentTask = {
+  id: string
+  project_id: string
+  title: string
+  task_type: string
+  status: string
+  backend: string
+  model?: string
+  priority: number
+  owner: string
+  prompt?: string
+  dependency_ids: string[]
+  child_task_ids: string[]
+  context_files: string[]
+  context_bundle?: {
+    id: string
+    fingerprint: string
+    files: Array<{ relative_path: string; sha256: string; redacted: boolean }>
+    objects: Array<{ object_id: string; object_type: string; provenance: string }>
+    provenance: string[]
+    redactions: string[]
+  }
+  expected_outputs: string[]
+  constraints: string[]
+  safe_commands: string[]
+  verification_commands: string[]
+  execution_policy?: { isolation: string; command_mode: string; require_clean_repository: boolean }
+  verification_policy: Record<string, unknown>
+  approval_policy: Record<string, boolean>
+  budget: { max_attempts: number; timeout_seconds: number; token_budget?: number; cost_budget_usd?: number }
+  outputs: Record<string, unknown>
+  attempts: AgentAttempt[]
+  patches: AgentPatch[]
+  approvals: AgentApproval[]
+  events: AgentEvent[]
+  backend_readiness?: AgentBackendReadiness
+  backend_ready: boolean
+  current_attempt_id?: string
+  blocked_reason?: string
+  requires_human_approval: boolean
+  created_at: string
+  updated_at: string
+}
+
 export type InboxItem = {
   id: string
   title: string

@@ -21,14 +21,16 @@ tables/                Table registries linked to runs
 drafts/                Markdown and LaTeX drafts
 submissions/           Venue packaging and checklists
 skills/                Workspace-local research workflows
-agents/                Agent backend configs and task records
+agents/                Workspace-level backend configuration
 templates/             Reusable project, experiment, draft, and venue templates
 docs/                  Workspace-local documentation
 ```
 
 The hidden `.researchinfra/workspace.yaml` file stores the workspace config.
-It includes directory mappings plus disabled placeholder provider and backend
-configuration. Credentials should not be stored in workspace files.
+It includes directory mappings, disabled model-provider extension points, and
+agent backend configuration. Installed CLI backends and explicit API endpoints
+report readiness honestly. Store only credential environment-variable names,
+never credential values, in workspace files.
 
 Feed registry records are stored in `.researchinfra/feeds.yaml`; discovered
 inbox items are stored in `.researchinfra/inbox.yaml`; promoted source records
@@ -52,15 +54,23 @@ projects/<project-slug>/
   draft/
   paper/
   submissions/
-  agents/tasks/
-  agents/results/
+  agents/
+    tasks/
+    attempts/
+    contexts/
+    events/
+    logs/
+    patches/
+    verification/
+    approvals/
+    handoffs/
   reviews/
 ```
 
 Experiment planning writes `experiment_plan.md`, `baseline_registry.yaml`,
 `ablation_matrix.yaml`, `run_registry.yaml`, and `claim_evidence.yaml` under the
-project. Draft scaffolds live under `draft/`, and agent task specs live under
-`agents/tasks/`.
+project. Draft scaffolds live under `draft/`. Agent task specifications and all
+durable runtime records live under the project-local `agents/` tree.
 
 Result commands refresh `results/metrics.yaml`,
 `results/result_bundle.yaml`, and `results/summary.md` from run records.
@@ -68,7 +78,11 @@ Tables live under `tables/`; figure registry placeholders live under
 `figures/`; claim checks write `claims/claim_report.md` and
 `claims/claim_evidence.yaml`. Paper commands write venue-local LaTeX files under
 `paper/<venue>/` and package outputs under `submissions/<venue>/<phase>/`.
-Agent executions write status records under `agents/results/`.
+Agent execution appends attempt, event, bounded log, verification, patch,
+approval, and handoff records without overwriting earlier attempts. Temporary
+coding worktrees remain outside the workspace in the operating-system temporary
+directory; accepted research artifacts continue to use their existing
+project-local canonical stores.
 
 ## Repairing Editable YAML
 
