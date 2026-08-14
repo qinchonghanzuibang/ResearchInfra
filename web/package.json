@@ -8,6 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest",
+    "test:e2e": "PLAYWRIGHT_BROWSERS_PATH=.playwright playwright test",
+    "test:e2e:visual": "PLAYWRIGHT_BROWSERS_PATH=.playwright playwright test --project=visual",
+    "playwright:install": "PLAYWRIGHT_BROWSERS_PATH=.playwright playwright install chromium",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -25,7 +28,9 @@
     "react-router-dom": "7.18.2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
     "@eslint/js": "latest",
+    "@playwright/test": "^1.54.2",
     "@testing-library/jest-dom": "latest",
     "@testing-library/react": "latest",
     "@testing-library/user-event": "latest",

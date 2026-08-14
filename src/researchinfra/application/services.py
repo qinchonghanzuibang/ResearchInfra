@@ -16,6 +16,7 @@ from researchinfra.application.storage import AuditLog, EditableFileService, Saf
 from researchinfra.claims import ClaimService
 from researchinfra.discovery import Inbox
 from researchinfra.documents import DocumentStore
+from researchinfra.imports import ImportService
 from researchinfra.indexing import WorkspaceIndex
 from researchinfra.model_registry import ModelRegistry
 from researchinfra.results import ResultRegistry
@@ -55,6 +56,7 @@ class ResearchWorkbench:
         self.claims = ClaimStore(self.workspace, self.audit)
         self.evidence = EvidenceStore(self.workspace, self.audit)
         self.index = WorkspaceIndex(self.workspace)
+        self.imports = ImportService(self.workspace)
         self.watcher_running = False
 
     def workspace_metadata(self) -> dict[str, Any]:
@@ -64,7 +66,7 @@ class ResearchWorkbench:
             "description": config.description,
             "schema_version": config.schema_version,
             "package_version": __version__,
-            "workspace_path": str(self.workspace),
+            "workspace_path": ".",
         }
 
     def dashboard(self) -> dict[str, Any]:
@@ -102,6 +104,20 @@ class ResearchWorkbench:
                             "warnings": warnings,
                         }
                     )
+        batches = self.imports.batches.list()
+        imported_source_ids = {
+            item.source_id
+            for batch in batches
+            for item in batch.items
+            if item.source_id is not None
+        }
+        unextracted = [
+            source.model_dump(mode="json")
+            for source in self.sources.list()
+            if source.id in imported_source_ids
+            and self.documents.find_by_source_id(source.id) is None
+            and source.local is not None
+        ]
         return {
             "active_projects": [
                 item.model_dump(mode="json")
@@ -115,7 +131,52 @@ class ResearchWorkbench:
             "submission_blockers": submission_blockers,
             "recent_changes": self.recent_changes(),
             "warnings": self.diagnostics()["warnings"],
+            "imports": {
+                "interrupted": [
+                    item.model_dump(mode="json") for item in batches if item.status == "interrupted"
+                ],
+                "failed": [
+                    item.model_dump(mode="json") for item in batches if item.status == "failed"
+                ],
+                "recent": [
+                    item.model_dump(mode="json")
+                    for item in batches
+                    if item.status in {"completed", "completed_with_warnings"}
+                ][:5],
+                "unextracted_sources": unextracted,
+                "duplicate_attention": [
+                    {
+                        "batch_id": batch.id,
+                        "candidate_id": item.candidate.id,
+                        "title": item.candidate.title,
+                    }
+                    for batch in batches
+                    if batch.status == "preview"
+                    for item in batch.items
+                    if item.candidate.duplicate is not None
+                ],
+            },
         }
+
+    def onboarding_steps(self) -> list[dict[str, Any]]:
+        """Derive first-run progress from real canonical workspace objects."""
+
+        sources = self.sources.list()
+        documents = self.documents.list()
+        evidence = self.evidence.list()
+        projects = self.projects.list()
+        claims = [claim for project in projects for claim in self.list_claims(project.id)]
+        return [
+            {"id": "import", "label": "Import papers or bibliography", "complete": bool(sources)},
+            {"id": "inspect", "label": "Inspect extracted text", "complete": bool(documents)},
+            {"id": "evidence", "label": "Save evidence", "complete": bool(evidence)},
+            {"id": "project", "label": "Create a project", "complete": bool(projects)},
+            {
+                "id": "claim",
+                "label": "Connect evidence to a claim",
+                "complete": any(claim.get("evidence") for claim in claims),
+            },
+        ]
 
     def diagnostics(self) -> dict[str, Any]:
         warnings: list[dict[str, str]] = []

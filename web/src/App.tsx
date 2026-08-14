@@ -17,6 +17,8 @@ import {
   Search,
   Settings,
   Sun,
+  UploadCloud,
+  Repeat2,
   X,
 } from "lucide-react"
 import { NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom"
@@ -25,11 +27,13 @@ import { api } from "./api"
 import { ErrorState, LoadingState, StatusBadge } from "./components"
 import { AgentsPage } from "./pages/AgentsPage"
 import { HomePage } from "./pages/HomePage"
+import { ImportPage } from "./pages/ImportPage"
 import { InboxPage } from "./pages/InboxPage"
 import { ProjectsPage } from "./pages/ProjectsPage"
 import { SearchPage } from "./pages/SearchPage"
 import { SettingsPage } from "./pages/SettingsPage"
-import type { ObjectResponse, Workspace } from "./types"
+import { WorkspaceLauncher } from "./pages/WorkspaceLauncher"
+import type { LauncherStatus, ObjectResponse, Workspace } from "./types"
 
 const EvidenceGraphPage = lazy(() => import("./pages/EvidenceGraphPage").then((module) => ({ default: module.EvidenceGraphPage })))
 const LibraryPage = lazy(() => import("./pages/LibraryPage").then((module) => ({ default: module.LibraryPage })))
@@ -37,6 +41,7 @@ const ProjectPage = lazy(() => import("./pages/ProjectPage").then((module) => ({
 
 const navigation = [
   { label: "Home", to: "/", icon: Activity },
+  { label: "Import", to: "/import", icon: UploadCloud },
   { label: "Inbox", to: "/inbox", icon: Inbox },
   { label: "Library", to: "/library", icon: Library },
   { label: "Projects", to: "/projects", icon: FolderKanban },
@@ -46,14 +51,20 @@ const navigation = [
 ]
 
 export default function App() {
+  const launcher = useQuery({
+    queryKey: ["launcher"],
+    queryFn: () => api<ObjectResponse<LauncherStatus>>("/launcher/status"),
+  })
   const workspace = useQuery({
     queryKey: ["workspace"],
     queryFn: () => api<Workspace>("/workspace"),
+    enabled: Boolean(launcher.data?.item.selected),
   })
   const diagnostics = useQuery({
     queryKey: ["diagnostics"],
     queryFn: () => api<ObjectResponse<any>>("/diagnostics"),
     refetchInterval: 30_000,
+    enabled: Boolean(launcher.data?.item.selected),
   })
   const [collapsed, setCollapsed] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -81,6 +92,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
+  if (launcher.isLoading) return <LoadingState label="Opening ResearchInfra" />
+  if (launcher.error) return <ErrorState error={launcher.error} retry={() => launcher.refetch()} />
+  if (!launcher.data?.item.selected) return <WorkspaceLauncher status={launcher.data!.item} />
   if (workspace.isLoading) return <LoadingState label="Opening ResearchInfra workspace" />
   if (workspace.error) return <ErrorState error={workspace.error} retry={() => workspace.refetch()} />
 
@@ -161,6 +175,7 @@ export default function App() {
                 <Tooltip.Portal><Tooltip.Content className="tooltip">Toggle appearance</Tooltip.Content></Tooltip.Portal>
               </Tooltip.Root>
               {!collapsed && <StatusBadge value={warningCount ? `${warningCount} warning` : indexState} />}
+              {launcher.data.item.switching_enabled && <Tooltip.Root><Tooltip.Trigger asChild><button className="icon-button" aria-label="Switch workspace" onClick={async () => { await api("/launcher/switch", { method: "POST" }); window.location.assign("/") }}><Repeat2 size={16} /></button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="tooltip">Switch workspace</Tooltip.Content></Tooltip.Portal></Tooltip.Root>}
             </div>
           </div>
         </aside>
@@ -169,6 +184,7 @@ export default function App() {
           <Suspense fallback={<LoadingState />}>
             <Routes>
               <Route path="/" element={<HomePage />} />
+              <Route path="/import" element={<ImportPage />} />
               <Route path="/inbox" element={<InboxPage />} />
               <Route path="/library" element={<LibraryPage />} />
               <Route path="/projects" element={<ProjectsPage />} />

@@ -95,6 +95,12 @@ class Source(ResearchInfraModel):
     authors: list[str] = Field(default_factory=list)
     published_at: datetime | None = None
     external_id: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    citation_key: str | None = None
+    venue: str | None = None
+    year: int | None = Field(default=None, ge=0)
+    keywords: list[str] = Field(default_factory=list)
     pdf_url: str | None = None
     bibtex: str | None = None
     tags: list[str] = Field(default_factory=list)
@@ -102,6 +108,9 @@ class Source(ResearchInfraModel):
     url: SourceUrlMetadata | None = None
     notes: str | None = None
     raw_metadata: dict[str, Any] = Field(default_factory=dict)
+    import_batch_id: str | None = None
+    file_sha256: str | None = None
+    duplicate_of: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -251,6 +260,7 @@ class Project(ResearchInfraModel):
     status: Literal["planning", "active", "paused", "submitted", "archived"] = "planning"
     ideas: list[str] = Field(default_factory=list)
     papers: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
     readings: list[str] = Field(default_factory=list)
     claims: list[str] = Field(default_factory=list)
     experiments: list[str] = Field(default_factory=list)
@@ -263,6 +273,111 @@ class Project(ResearchInfraModel):
     owner: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+ImportInputType = Literal["files", "bibliography", "arxiv", "doi", "url"]
+ImportBatchStatus = Literal[
+    "preview",
+    "queued",
+    "processing",
+    "completed",
+    "completed_with_warnings",
+    "failed",
+    "cancelled",
+    "interrupted",
+]
+ImportItemStatus = Literal[
+    "preview",
+    "queued",
+    "copying",
+    "registered",
+    "enriching",
+    "extracting",
+    "indexing",
+    "completed",
+    "completed_with_warnings",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "skipped",
+]
+DuplicateAction = Literal["skip", "merge", "distinct"]
+
+
+class DuplicateMatch(ResearchInfraModel):
+    """Deterministic match against an existing canonical source."""
+
+    source_id: str
+    confidence: Literal["high", "possible"]
+    reasons: list[str] = Field(default_factory=list)
+    compared_identifiers: dict[str, str] = Field(default_factory=dict)
+
+
+class ImportCandidate(ResearchInfraModel):
+    """A previewable candidate that has not mutated the source registry."""
+
+    id: str
+    selected: bool = True
+    title: str | None = None
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = Field(default=None, ge=0)
+    venue: str | None = None
+    source_type: SourceType = "paper"
+    doi: str | None = None
+    arxiv_id: str | None = None
+    url: str | None = None
+    abstract: str | None = None
+    keywords: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    citation_key: str | None = None
+    attachment_available: bool = False
+    staged_path: str | None = None
+    upload_name: str | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
+    file_sha256: str | None = None
+    remote_pdf_url: str | None = None
+    download_pdf: bool = False
+    raw_metadata: dict[str, Any] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+    duplicate: DuplicateMatch | None = None
+    duplicate_action: DuplicateAction = "distinct"
+    replace_fields: list[str] = Field(default_factory=list)
+    project_id: str | None = None
+
+
+class ImportBatchItem(ResearchInfraModel):
+    """Persisted processing state for one candidate."""
+
+    candidate: ImportCandidate
+    status: ImportItemStatus = "preview"
+    operation: str | None = None
+    source_id: str | None = None
+    document_id: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    error: str | None = None
+    retry_count: int = Field(default=0, ge=0)
+    retryable: bool = False
+
+
+class ImportBatch(ResearchInfraModel):
+    """Canonical, restart-safe record of one preview-and-commit import."""
+
+    id: str
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    input_type: ImportInputType
+    status: ImportBatchStatus = "preview"
+    source_descriptor: str
+    input_files: list[dict[str, Any]] = Field(default_factory=list)
+    managed_inputs: list[str] = Field(default_factory=list)
+    items: list[ImportBatchItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    error: str | None = None
+    candidate_count: int = 0
+    imported_count: int = 0
+    skipped_count: int = 0
+    duplicate_count: int = 0
+    failed_count: int = 0
 
 
 MetricValue = int | float | str | bool | None

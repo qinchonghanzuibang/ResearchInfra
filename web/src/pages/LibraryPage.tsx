@@ -7,13 +7,17 @@ import {
   FileText,
   Filter,
   Highlighter,
+  Link2,
+  RefreshCw,
   Search,
+  UploadCloud,
 } from "lucide-react"
 import { Document as PdfDocument, Page, pdfjs } from "react-pdf"
+import { Link, useSearchParams } from "react-router-dom"
 
 import { api } from "../api"
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, WarningList } from "../components"
-import type { Collection, DocumentRecord, Evidence, ObjectResponse, Project } from "../types"
+import type { Collection, DocumentRecord, Evidence, ObjectResponse, Project, Source } from "../types"
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString()
 
@@ -27,18 +31,22 @@ const objectTypes = [
 ] as const
 
 export function LibraryPage() {
-  const [type, setType] = useState<(typeof objectTypes)[number][0]>("documents")
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [params] = useSearchParams()
+  const requestedType = params.get("type")
+  const initialType = objectTypes.some(([value]) => value === requestedType) ? requestedType as (typeof objectTypes)[number][0] : "documents"
+  const [type, setType] = useState<(typeof objectTypes)[number][0]>(initialType)
+  const [selectedId, setSelectedId] = useState<string | null>(params.get("id"))
   const [search, setSearch] = useState("")
+  const [recentOnly, setRecentOnly] = useState(false)
   const data = useQuery({
     queryKey: ["library", type],
     queryFn: () => api<Collection<any>>(endpointFor(type)),
   })
-  const items = useMemo(() => (data.data?.items ?? []).filter((item) => JSON.stringify(item).toLowerCase().includes(search.toLowerCase())), [data.data, search])
+  const items = useMemo(() => (data.data?.items ?? []).filter((item) => JSON.stringify(item).toLowerCase().includes(search.toLowerCase()) && (!recentOnly || Boolean(item.import_batch_id))), [data.data, search, recentOnly])
   const selected = items.find((item) => identifier(item) === selectedId) ?? items[0]
 
   return <div className="page library-page">
-    <PageHeader eyebrow="Durable evidence" title="Library" description="Inspect sources, extracted text, research memory, and saved spans." />
+    <PageHeader eyebrow="Durable evidence" title="Library" description="Inspect sources, extracted text, research memory, and saved spans." actions={<Link className="button" to="/import"><UploadCloud />Import</Link>} />
     <div className="library-layout">
       <aside className="library-filters">
         <div className="pane-label"><Filter size={14} />Object types</div>
@@ -47,12 +55,13 @@ export function LibraryPage() {
         <div className="pane-label">Research filters</div>
         <label className="check-filter"><input type="checkbox" disabled />Linked to project</label>
         <label className="check-filter"><input type="checkbox" disabled />Has warnings</label>
+        <label className="check-filter"><input type="checkbox" checked={recentOnly} onChange={(event) => setRecentOnly(event.target.checked)} />Recently imported</label>
         <p className="filter-note">Filters activate when matching metadata is present.</p>
       </aside>
 
       <section className="library-center">
         <label className="pane-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${type.replaceAll("_", " ")}`} /></label>
-        {data.isLoading ? <LoadingState /> : data.error ? <ErrorState error={data.error} retry={() => data.refetch()} /> : items.length ? <div className="object-list">{items.map((item) => <button key={identifier(item)} className={`object-row ${identifier(selected) === identifier(item) ? "selected" : ""}`} onClick={() => setSelectedId(identifier(item))}><div className="object-icon"><FileText size={16} /></div><div><strong>{labelFor(item)}</strong><span>{subtitleFor(item)}</span></div>{item.status && <StatusBadge value={item.status} />}{item.extraction_status && <StatusBadge value={item.extraction_status} />}</button>)}</div> : <EmptyState title={`No ${type}`} detail="Canonical workspace records will appear here as they are created." />}
+        {data.isLoading ? <LoadingState /> : data.error ? <ErrorState error={data.error} retry={() => data.refetch()} /> : items.length ? <div className="object-list">{items.map((item) => <button key={identifier(item)} className={`object-row ${identifier(selected) === identifier(item) ? "selected" : ""}`} onClick={() => setSelectedId(identifier(item))}><div className="object-icon"><FileText size={16} /></div><div><strong>{labelFor(item)}</strong><span>{subtitleFor(item)}</span></div>{item.status && <StatusBadge value={item.status} />}{item.extraction_status && <StatusBadge value={item.extraction_status} />}</button>)}</div> : <EmptyState title={`No ${type}`} detail={type === "documents" ? "Imported metadata-only papers have no extracted document. Import a PDF or text attachment to inspect content." : "Canonical workspace records will appear here as they are created."} action={type === "sources" || type === "documents" ? <Link className="button" to="/import">Import research</Link> : undefined} />}
       </section>
 
       <section className="library-inspector">
@@ -64,7 +73,15 @@ export function LibraryPage() {
 
 function LibraryInspector({ type, item }: { type: string; item: any }) {
   if (type === "documents") return <DocumentInspector document={item as DocumentRecord} />
+  if (type === "sources") return <SourceInspector source={item as Source} />
   return <div className="inspector-content"><div className="eyebrow">{type.replaceAll("_", " ")}</div><h2>{labelFor(item)}</h2>{item.status && <StatusBadge value={item.status} />}<Metadata data={item} />{item.quote && <blockquote className="evidence-quote">{item.quote}</blockquote>}{item.abstract && <div className="prose-block"><h3>Abstract</h3><p>{item.abstract}</p></div>}{item.warning && <WarningList warnings={[item.warning]} />}</div>
+}
+
+function SourceInspector({ source }: { source: Source }) {
+  const queryClient = useQueryClient()
+  const extract = useMutation({ mutationFn: () => api<ObjectResponse<DocumentRecord>>(`/sources/${source.id}/extract`, { method: "POST" }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["library"] }) })
+  const attachment = source.local ? `${source.local.filename} · managed attachment` : "Metadata-only paper"
+  return <div className="inspector-content source-inspector"><div className="eyebrow">Imported source</div><h2>{source.title || source.id}</h2><div className="source-state-row"><StatusBadge value={source.local ? "attachment ready" : "metadata only"} />{source.duplicate_of && <StatusBadge value="distinct duplicate" />}</div><p>{attachment}</p>{source.authors.length > 0 && <p>{source.authors.join(", ")}{source.year ? ` · ${source.year}` : ""}</p>}<div className="source-actions">{source.local && <button className="button secondary" disabled={extract.isPending} onClick={() => extract.mutate()}><RefreshCw className={extract.isPending ? "spin" : ""} />Retry extraction</button>}{source.url?.url && <a className="button secondary" href={source.url.url} target="_blank" rel="noreferrer"><Link2 />Open original URL</a>}</div>{extract.error && <div className="inline-error" role="alert">{extract.error.message}</div>}<Metadata data={source as unknown as Record<string, any>} />{source.abstract && <div className="prose-block"><h3>Abstract</h3><p>{source.abstract}</p></div>}<div className="provenance-card"><h3>Import provenance</h3>{source.import_batch_id ? <><code>{source.import_batch_id}</code>{source.file_sha256 && <code>{source.file_sha256}</code>}</> : <p>This source predates the Import Hub.</p>}{source.duplicate_of && <p>Imported distinctly from <code>{source.duplicate_of}</code>.</p>}</div></div>
 }
 
 function DocumentInspector({ document }: { document: DocumentRecord }) {

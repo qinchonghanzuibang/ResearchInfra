@@ -70,6 +70,7 @@ class SourceRegistry:
         self,
         target: str,
         *,
+        source_id: str | None = None,
         source_type: SourceType = "unknown",
         title: str | None = None,
         tags: list[str] | None = None,
@@ -77,9 +78,18 @@ class SourceRegistry:
         authors: list[str] | None = None,
         published_at: object | None = None,
         external_id: str | None = None,
+        doi: str | None = None,
+        arxiv_id: str | None = None,
+        citation_key: str | None = None,
+        venue: str | None = None,
+        year: int | None = None,
+        keywords: list[str] | None = None,
         pdf_url: str | None = None,
         bibtex: str | None = None,
         raw_metadata: dict[str, object] | None = None,
+        import_batch_id: str | None = None,
+        file_sha256: str | None = None,
+        duplicate_of: str | None = None,
     ) -> Source:
         """Add or update a source record for a local path or URL."""
 
@@ -88,7 +98,7 @@ class SourceRegistry:
             raise SourceRegistryError("Source target must not be empty.")
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         normalized_target = self._normalize_target(target)
-        source_id = self._source_id(normalized_target)
+        source_id = source_id or self._source_id(normalized_target)
         sources = self.list()
         existing = next((source for source in sources if source.id == source_id), None)
         now = utc_now()
@@ -104,9 +114,18 @@ class SourceRegistry:
                 authors=authors or [],
                 published_at=published_at,
                 external_id=external_id,
+                doi=doi,
+                arxiv_id=arxiv_id,
+                citation_key=citation_key,
+                venue=venue,
+                year=year,
+                keywords=keywords or [],
                 pdf_url=pdf_url,
                 bibtex=bibtex,
                 raw_metadata=raw_metadata or {},
+                import_batch_id=import_batch_id,
+                file_sha256=file_sha256,
+                duplicate_of=duplicate_of,
                 created_at=now,
                 updated_at=now,
             )
@@ -120,12 +139,21 @@ class SourceRegistry:
                     "authors": authors if authors is not None else existing.authors,
                     "published_at": published_at or existing.published_at,
                     "external_id": external_id or existing.external_id,
+                    "doi": doi or existing.doi,
+                    "arxiv_id": arxiv_id or existing.arxiv_id,
+                    "citation_key": citation_key or existing.citation_key,
+                    "venue": venue or existing.venue,
+                    "year": year or existing.year,
+                    "keywords": keywords if keywords is not None else existing.keywords,
                     "pdf_url": pdf_url or existing.pdf_url,
                     "bibtex": bibtex or existing.bibtex,
                     "tags": tags if tags is not None else existing.tags,
                     "raw_metadata": (
                         raw_metadata if raw_metadata is not None else existing.raw_metadata
                     ),
+                    "import_batch_id": import_batch_id or existing.import_batch_id,
+                    "file_sha256": file_sha256 or existing.file_sha256,
+                    "duplicate_of": duplicate_of or existing.duplicate_of,
                     "updated_at": now,
                 }
             )
@@ -146,9 +174,18 @@ class SourceRegistry:
         authors: list[str],
         published_at: object | None,
         external_id: str | None,
+        doi: str | None,
+        arxiv_id: str | None,
+        citation_key: str | None,
+        venue: str | None,
+        year: int | None,
+        keywords: list[str],
         pdf_url: str | None,
         bibtex: str | None,
         raw_metadata: dict[str, object],
+        import_batch_id: str | None,
+        file_sha256: str | None,
+        duplicate_of: str | None,
         created_at: datetime,
         updated_at: datetime,
     ) -> Source:
@@ -163,11 +200,20 @@ class SourceRegistry:
                 authors=authors,
                 published_at=published_at,
                 external_id=external_id,
+                doi=doi,
+                arxiv_id=arxiv_id,
+                citation_key=citation_key,
+                venue=venue,
+                year=year,
+                keywords=keywords,
                 pdf_url=pdf_url,
                 bibtex=bibtex,
                 tags=tags,
                 url=SourceUrlMetadata(url=target, domain=parsed.netloc or None),
                 raw_metadata=raw_metadata,
+                import_batch_id=import_batch_id,
+                file_sha256=file_sha256,
+                duplicate_of=duplicate_of,
                 created_at=created_at,
                 updated_at=updated_at,
             )
@@ -189,6 +235,12 @@ class SourceRegistry:
             authors=authors,
             published_at=published_at,
             external_id=external_id,
+            doi=doi,
+            arxiv_id=arxiv_id,
+            citation_key=citation_key,
+            venue=venue,
+            year=year,
+            keywords=keywords,
             pdf_url=pdf_url,
             bibtex=bibtex,
             tags=tags,
@@ -200,6 +252,9 @@ class SourceRegistry:
                 created_at=created,
             ),
             raw_metadata=raw_metadata,
+            import_batch_id=import_batch_id,
+            file_sha256=file_sha256,
+            duplicate_of=duplicate_of,
             created_at=created_at,
             updated_at=updated_at,
         )

@@ -57,6 +57,7 @@ export const dashboard = {
   submission_blockers: [],
   recent_changes: [],
   warnings: [],
+  imports: { interrupted: [], failed: [], recent: [], unextracted_sources: [], duplicate_attention: [] },
 }
 
 export const projectDetail = {

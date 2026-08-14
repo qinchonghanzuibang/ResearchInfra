@@ -37,6 +37,10 @@ WORKSPACE_DIRECTORIES: tuple[str, ...] = (
     "sources",
     "sources/papers",
     "sources/bib",
+    "sources/files",
+    "sources/metadata",
+    "imports",
+    "imports/batches",
     "memory",
     "memory/documents",
     "memory/evidence",
@@ -260,6 +264,9 @@ def _write_workspace_readme(workspace_path: Path, workspace_name: str, *, overwr
 def _write_directory_guides(workspace_path: Path, *, overwrite: bool) -> None:
     guides = {
         "sources/README.md": "Store papers, BibTeX files, PDFs, and source metadata here.",
+        "imports/README.md": (
+            "Store durable import batch records here. Temporary upload staging remains derived."
+        ),
         "memory/README.md": "Store Paper Cards, Idea Cards, claims, reviews, and notes here.",
         "projects/README.md": "Create one directory per scoped research project.",
         "experiments/README.md": "Track planned experiments and baselines before runs.",

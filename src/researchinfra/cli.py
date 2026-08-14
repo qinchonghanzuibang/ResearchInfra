@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import re
 import sys
@@ -31,6 +32,14 @@ from researchinfra.documents import (
     DocumentExtractor,
     DocumentNotFoundError,
     DocumentStore,
+)
+from researchinfra.imports import (
+    ImportBatchNotFoundError,
+    ImportLimitError,
+    ImportParseError,
+    ImportRemoteError,
+    ImportService,
+    ImportServiceError,
 )
 from researchinfra.model_registry import MODEL_TASKS, ModelRegistry, ModelRegistryError
 from researchinfra.models.base import ModelProviderConfigurationError, ModelProviderRequestError
@@ -100,7 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Launch the local ResearchInfra Workbench.",
         description="Serve the workspace-bound API and bundled Workbench frontend.",
     )
-    ui_parser.add_argument("--workspace", required=True, help="ResearchInfra workspace path.")
+    ui_parser.add_argument(
+        "--workspace",
+        help="ResearchInfra workspace path. Omit it to open the local launcher.",
+    )
     ui_parser.add_argument("--host", default="127.0.0.1", help="Bind host (localhost by default).")
     ui_parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765).")
     ui_parser.add_argument(
@@ -156,6 +168,62 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Re-extract even when a document already exists.",
     )
+
+    import_parser = subparsers.add_parser(
+        "import", help="Preview and commit research material imports."
+    )
+    import_subparsers = import_parser.add_subparsers(dest="import_command", required=True)
+    import_files = import_subparsers.add_parser("files", help="Import local research files.")
+    import_files.add_argument("paths", nargs="+", help="PDF, text, HTML, or bibliography files.")
+    import_files.add_argument("--workspace", required=True)
+    import_files.add_argument("--yes", action="store_true", help="Commit after preview.")
+    import_files.add_argument("--dry-run", action="store_true", help="Preview only.")
+    import_files.add_argument("--json", action="store_true", help="Print JSON output.")
+
+    import_bibliography = import_subparsers.add_parser(
+        "bibliography", help="Import BibTeX, RIS, CSL JSON, or Zotero JSON."
+    )
+    import_bibliography.add_argument("path", help="Bibliography export file.")
+    import_bibliography.add_argument("--workspace", required=True)
+    import_bibliography.add_argument("--yes", action="store_true")
+    import_bibliography.add_argument("--dry-run", action="store_true")
+    import_bibliography.add_argument("--json", action="store_true")
+
+    import_arxiv = import_subparsers.add_parser("arxiv", help="Import official arXiv metadata.")
+    import_arxiv.add_argument("values", nargs="+", help="arXiv identifiers or URLs.")
+    import_arxiv.add_argument("--workspace", required=True)
+    import_arxiv.add_argument("--metadata-only", action="store_true")
+    import_arxiv.add_argument("--yes", action="store_true")
+    import_arxiv.add_argument("--dry-run", action="store_true")
+    import_arxiv.add_argument("--json", action="store_true")
+
+    import_doi = import_subparsers.add_parser("doi", help="Import Crossref DOI metadata.")
+    import_doi.add_argument("values", nargs="+", help="DOIs or DOI URLs.")
+    import_doi.add_argument("--workspace", required=True)
+    import_doi.add_argument("--download-pdf", action="store_true")
+    import_doi.add_argument("--yes", action="store_true")
+    import_doi.add_argument("--dry-run", action="store_true")
+    import_doi.add_argument("--json", action="store_true")
+
+    import_url = import_subparsers.add_parser("url", help="Import one safe HTTP(S) URL.")
+    import_url.add_argument("url")
+    import_url.add_argument("--workspace", required=True)
+    import_url.add_argument("--download", action="store_true")
+    import_url.add_argument("--yes", action="store_true")
+    import_url.add_argument("--dry-run", action="store_true")
+    import_url.add_argument("--json", action="store_true")
+
+    import_status = import_subparsers.add_parser("status", help="Inspect durable import batches.")
+    import_status.add_argument("batch_id", nargs="?")
+    import_status.add_argument("--workspace", required=True)
+    import_status.add_argument("--json", action="store_true")
+
+    import_retry = import_subparsers.add_parser("retry", help="Retry failed import work.")
+    import_retry.add_argument("batch_id")
+    import_retry.add_argument("--candidate")
+    import_retry.add_argument("--workspace", required=True)
+    import_retry.add_argument("--yes", action="store_true", required=True)
+    import_retry.add_argument("--json", action="store_true")
 
     document_parser = subparsers.add_parser("document", help="Inspect extracted documents.")
     document_subparsers = document_parser.add_subparsers(dest="document_command", required=True)
@@ -514,7 +582,7 @@ def _run(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code or 0)
 
-    if args.command and args.command != "init":
+    if args.command and args.command not in {"init", "ui"}:
         workspace = getattr(args, "workspace", None)
         if not isinstance(workspace, str) or not workspace.strip():
             return _error("`--workspace` must not be empty.", code=2)
@@ -544,6 +612,9 @@ def _run(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "source":
         return _run_source(args)
+
+    if args.command == "import":
+        return _run_import(args)
 
     if args.command == "ui":
         return _run_ui(args)
@@ -606,6 +677,16 @@ def _run_ui(args: argparse.Namespace) -> int:
             "the local-network security implications.",
             code=2,
         )
+    if not _is_loopback_host(args.host) and not args.workspace:
+        return _error(
+            "Non-loopback binding requires an explicit --workspace; launcher mode is local-only.",
+            code=2,
+        )
+    if args.workspace:
+        try:
+            require_workspace(args.workspace)
+        except WorkspaceError as exc:
+            return _error(str(exc), code=2)
     try:
         import uvicorn
 
@@ -622,7 +703,8 @@ def _run_ui(args: argparse.Namespace) -> int:
     if not args.no_open:
         threading.Timer(0.8, webbrowser.open, args=(url,)).start()
     if args.reload:
-        os.environ["RESEARCHINFRA_WORKSPACE"] = str(args.workspace)
+        os.environ["RESEARCHINFRA_WORKSPACE"] = str(args.workspace or "")
+        os.environ["RESEARCHINFRA_LAUNCHER_ENABLED"] = "1" if _is_loopback_host(args.host) else "0"
         uvicorn.run(
             "researchinfra.web.dev:create_app_from_env",
             factory=True,
@@ -631,7 +713,15 @@ def _run_ui(args: argparse.Namespace) -> int:
             reload=True,
         )
     else:
-        uvicorn.run(create_app(args.workspace), host=args.host, port=args.port)
+        uvicorn.run(
+            create_app(
+                args.workspace,
+                launcher_enabled=_is_loopback_host(args.host),
+                preferences_dir=os.environ.get("RESEARCHINFRA_PREFERENCES_DIR") or None,
+            ),
+            host=args.host,
+            port=args.port,
+        )
     return 0
 
 
@@ -704,6 +794,102 @@ def _run_source(args: argparse.Namespace) -> int:
         return 0
 
     return _error("source requires a subcommand: add, list, show, enrich, or extract", code=2)
+
+
+def _run_import(args: argparse.Namespace) -> int:
+    service = ImportService(args.workspace)
+    try:
+        if args.import_command == "status":
+            if args.batch_id:
+                batches = [service.batches.get(args.batch_id)]
+            else:
+                batches = service.batches.list()
+            if args.json:
+                print(
+                    json.dumps(
+                        [batch.model_dump(mode="json") for batch in batches],
+                        indent=2,
+                    )
+                )
+            elif not batches:
+                print("No import batches recorded.")
+            else:
+                for batch in batches:
+                    print(
+                        f"{batch.id}\t{batch.status}\t{batch.imported_count} imported\t"
+                        f"{batch.failed_count} failed\t{batch.source_descriptor}"
+                    )
+            return 0
+
+        if args.import_command == "retry":
+            batch = service.retry(
+                args.batch_id,
+                candidate_id=args.candidate,
+                background=False,
+            )
+            return _print_import_batch(batch, as_json=args.json)
+
+        if args.import_command == "files":
+            batch = service.analyze_files(args.paths)
+        elif args.import_command == "bibliography":
+            batch = service.analyze_files([args.path])
+        elif args.import_command == "arxiv":
+            batch = service.analyze_arxiv(
+                args.values,
+                download_pdf=not args.metadata_only,
+            )
+        elif args.import_command == "doi":
+            batch = service.analyze_dois(
+                args.values,
+                download_pdf=args.download_pdf,
+            )
+        elif args.import_command == "url":
+            batch = service.analyze_url(args.url, download=args.download)
+        else:
+            return _error("Unknown import subcommand.", code=2)
+
+        if args.yes and not args.dry_run:
+            batch = service.commit(batch.id, background=False)
+        result = _print_import_batch(batch, as_json=args.json)
+        if not args.yes or args.dry_run:
+            print("Preview only; rerun with --yes to commit selected candidates.")
+        return result
+    except (
+        ImportBatchNotFoundError,
+        ImportLimitError,
+        ImportParseError,
+        ImportRemoteError,
+        ImportServiceError,
+        OSError,
+    ) as exc:
+        return _error(str(exc), code=2)
+
+
+def _print_import_batch(batch: object, *, as_json: bool) -> int:
+    from researchinfra.schemas import ImportBatch
+
+    item = ImportBatch.model_validate(batch)
+    if as_json:
+        print(json.dumps(item.model_dump(mode="json"), indent=2))
+    else:
+        print(f"Import batch: {item.id}")
+        print(f"Status: {item.status}")
+        print(
+            f"Candidates: {item.candidate_count}; duplicates: {item.duplicate_count}; "
+            f"imported: {item.imported_count}; skipped: {item.skipped_count}; "
+            f"failed: {item.failed_count}"
+        )
+        for state in item.items:
+            candidate = state.candidate
+            duplicate = (
+                f"; duplicate={candidate.duplicate.source_id} ({candidate.duplicate.confidence})"
+                if candidate.duplicate
+                else ""
+            )
+            print(
+                f"- {candidate.id}: {candidate.title or '(untitled)'} [{state.status}]{duplicate}"
+            )
+    return 1 if item.status == "failed" else 0
 
 
 def _run_document(args: argparse.Namespace) -> int:

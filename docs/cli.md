@@ -28,6 +28,51 @@ The command writes `.researchinfra/workspace.yaml`, starter directory guides,
 skill placeholders, venue template placeholders, and agent backend placeholders
 when they are missing.
 
+## Workbench
+
+Open the local Workspace Launcher, or launch a validated workspace directly:
+
+```bash
+researchinfra ui
+researchinfra ui --workspace /tmp/ri-demo
+```
+
+The default loopback server supports launcher recents and switching. A
+non-loopback `--host` requires both `--allow-remote` and `--workspace`, and
+disables launcher paths and switching.
+
+## Imports
+
+Import commands share the preview, duplicate, storage, extraction, batch, and
+indexing services used by the Workbench. Without `--yes`, they print a preview
+and do not commit canonical sources. `--dry-run` is an explicit preview alias;
+`--json` returns the typed batch record.
+
+```bash
+researchinfra import files paper.pdf notes.md --workspace /tmp/ri-demo --dry-run
+researchinfra import bibliography zotero.json --workspace /tmp/ri-demo --yes
+researchinfra import arxiv 2401.01234 2402.05678v2 \
+  --workspace /tmp/ri-demo --metadata-only --yes
+researchinfra import doi 10.1000/example --workspace /tmp/ri-demo --yes
+researchinfra import url https://example.org/paper \
+  --workspace /tmp/ri-demo --yes
+researchinfra import status --workspace /tmp/ri-demo
+researchinfra import status import-... --workspace /tmp/ri-demo --json
+researchinfra import retry import-... --workspace /tmp/ri-demo --yes
+researchinfra import retry import-... --candidate candidate-... \
+  --workspace /tmp/ri-demo --yes
+```
+
+File import accepts PDF, Markdown, text, HTML, BibTeX, RIS, CSL JSON, and common
+Zotero JSON exports. arXiv downloads a bounded PDF unless `--metadata-only` is
+passed. DOI is metadata-only by default; `--download-pdf` permits a legitimate
+open PDF link supplied by structured metadata. URL is metadata-only unless
+`--download` is passed. The CLI never bypasses publisher access controls.
+
+Batch YAML is written under `imports/batches/`; managed files are copied under
+`sources/files/`. Retry is restart-safe and does not duplicate completed source
+registration.
+
 ## Sources
 
 Add a URL or local file:

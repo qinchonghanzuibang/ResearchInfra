@@ -7,6 +7,18 @@ layout changes explicit.
 
 ## Unreleased
 
+- Add the local Workspace Launcher with recent workspaces, create/open/switch
+  flows, OS-native preferences, and remote-binding restrictions.
+- Add adaptive first-run onboarding and useful empty states without fabricating
+  papers, claims, metrics, experiments, or other scientific content.
+- Add the preview-first Import Hub and shared CLI/domain service for PDFs,
+  Markdown, text, HTML, BibTeX, RIS, CSL/Zotero JSON, arXiv, DOI, and HTTP(S)
+  URLs, including deterministic duplicate resolution and metadata correction.
+- Add streaming workspace-managed source storage, durable resumable import
+  batches, extraction/index integration, metadata-only sources, safe audit
+  records, and provenance with external path redaction.
+- Add real Chromium Playwright workflows, visual viewport/theme coverage, axe
+  accessibility gates, and CI failure artifacts.
 - Add the local ResearchInfra Workbench with a FastAPI/Uvicorn backend and a
   bundled React/TypeScript/Vite frontend.
 - Add durable exact-quote evidence spans, claim attachment workflows, the

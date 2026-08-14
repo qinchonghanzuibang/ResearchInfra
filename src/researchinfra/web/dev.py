@@ -12,7 +12,11 @@ from researchinfra.web.app import create_app
 def create_app_from_env() -> FastAPI:
     """Create the reload child app from the validated parent CLI environment."""
 
-    workspace = os.environ.get("RESEARCHINFRA_WORKSPACE")
-    if not workspace:
-        raise RuntimeError("RESEARCHINFRA_WORKSPACE is required for reload mode.")
-    return create_app(workspace)
+    workspace = os.environ.get("RESEARCHINFRA_WORKSPACE") or None
+    launcher_enabled = os.environ.get("RESEARCHINFRA_LAUNCHER_ENABLED", "1") == "1"
+    preferences_dir = os.environ.get("RESEARCHINFRA_PREFERENCES_DIR") or None
+    return create_app(
+        workspace,
+        launcher_enabled=launcher_enabled,
+        preferences_dir=preferences_dir,
+    )
